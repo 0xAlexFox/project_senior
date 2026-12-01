@@ -1,6 +1,6 @@
 # Анализ ТЗ и выбор технологий
 
-Версия 0.2 · 17 ноября 2026 г. · Основание: [ТЗ](product-requirements.md), [экраны](screens-and-flows.md), [API](api.md).
+Версия 0.3 · 1 декабря 2026 г. · Основание: [ТЗ](product-requirements.md), [экраны](screens-and-flows.md), [API](api.md) и фактический тестовый стек IT-0029.
 
 ## 1. Вывод
 
@@ -32,13 +32,13 @@
 | Приватные результаты | Файловый storage adapter на постоянном volume | Достаточно одному серверу, недорого в сопровождении | Для нескольких worker-хостов перейти на S3-совместимый backend |
 | Telegram | Bot API через серверный адаптер | Восстановление без почтового провайдера | Внешняя зависимость, пользователь должен начать диалог; нужен запасной путь |
 | Контракт | JSON Schema маршрутов и OpenAPI 3.1 JSON | Проверка во время выполнения, понятные ошибки, документация интеграторам | OpenAPI в папке — проект контракта; он ещё не доказывает соответствие будущего сервера |
-| Проверки | Node test/Fastify inject, Vitest + Vue Test Utils, Playwright | Бизнес-правила, UI и сквозные сценарии разделены | Движки требуют отдельных интеграционных проверок на Linux |
+| Проверки | Vitest 5 (unit/integration), Vue Test Utils 2 + jsdom 31 (component), Playwright 1 + Chrome (E2E); для будущего backend — Node test/Fastify inject | Отдельные небольшие наборы проверяют правила, учебный клиент, компоненты и ключевые браузерные пути | Текущие тесты относятся к предварительному frontend; backend и движки требуют отдельных интеграционных проверок на Linux |
 
 Проверенная документация Vue подтверждает SFC/Composition API; Fastify — полные JSON Schema и управляемую сериализацию; Multipart — потоковый разбор. Это технические возможности инструментов, а выбор их комбинации — вывод для данного ТЗ. [Vue](https://vuejs.org/guide/introduction.html), [Fastify](https://fastify.dev/docs/latest/Reference/Validation-and-Serialization/), [Multipart](https://github.com/fastify/fastify-multipart).
 
 ### Версии и воспроизводимость
 
-У нового проекта ещё нет установленных зависимостей. В таблице указаны целевые стабильные ветки, не готовый lock-файл. Перед установкой проверить совместимость актуальных patch-версий, Node, Vite/Vue plugin, Fastify-плагинов и pg-boss. Затем сохранить package-lock, `.nvmrc`, точные версии движков/шрифтов и digest образа runner; повторная установка через `npm ci`.
+Таблица фиксирует выбор технологий; установленные npm-версии frontend и подготовленных workspaces указаны в manifests и lock-файле. Vitest, Vue Test Utils, jsdom и Playwright уже установлены и проверены в IT-0029; backend и движки ещё не реализованы. При дальнейшей установке сверять совместимость актуальных patch-версий, Node, Vite/Vue plugin, Fastify-плагинов и pg-boss. Для runner отдельно сохранить точные версии движков/шрифтов и digest образа; повторная установка npm — через `npm ci`.
 
 На дату исследования официальный список Node указывает LTS и у 24, и у 26; 24 выбран как более устоявшаяся основа, а не как «последняя версия». PostgreSQL 18 поддерживается, рекомендуется его актуальный minor. Бета/RC не брать автоматически. [Node releases](https://nodejs.org/en/about/previous-releases), [PostgreSQL versioning](https://www.postgresql.org/support/versioning/).
 

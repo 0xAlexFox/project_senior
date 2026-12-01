@@ -26,8 +26,9 @@
     "dev:web": "npm run dev --workspace @converter/web",
     "build:web": "npm run build --workspace @converter/web",
     "preview:web": "npm run preview --workspace @converter/web",
-    "format:web:check": "prettier --check \"apps/web/**/*.{vue,js,html,css}\" \"tests/unit/**/*.js\" playwright.config.js \"tests/e2e/**/*.js\"",
-    "format:web": "prettier --write \"apps/web/**/*.{vue,js,html,css}\" \"tests/unit/**/*.js\" playwright.config.js \"tests/e2e/**/*.js\"",
+    "format:web:check": "prettier --check \"apps/web/**/*.{vue,js,html,css}\" \"tests/{unit,integration,component,e2e}/**/*.js\" playwright.config.js",
+    "format:web": "prettier --write \"apps/web/**/*.{vue,js,html,css}\" \"tests/{unit,integration,component,e2e}/**/*.js\" playwright.config.js",
+    "test": "npm run test:unit:web && npm run test:integration:web && npm run test:component:web && npm run test:e2e",
     "test:e2e": "playwright test",
     "setup:python": "python3 -m venv .local/lint-venv && .local/lint-venv/bin/python -m pip install --only-binary=:all: --requirement requirements-dev.txt",
     "lint": "npm run lint:js && npm run lint:css && npm run lint:python",
@@ -35,7 +36,9 @@
     "lint:fix": "npm run lint:js -- --fix && npm run lint:css -- --fix && npm run lint:python -- --fix",
     "lint:css": "stylelint \"apps/web/src/**/*.css\" --max-warnings 0",
     "lint:python": ".local/lint-venv/bin/python -m ruff check scripts tools",
-    "test:unit:web": "vitest run --config apps/web/vitest.config.js"
+    "test:unit:web": "vitest run --config apps/web/vitest.config.js tests/unit",
+    "test:integration:web": "vitest run --config apps/web/vitest.config.js tests/integration",
+    "test:component:web": "vitest run --config apps/web/vitest.config.js tests/component"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -52,6 +55,7 @@
     "vue-eslint-parser": "10.4.2"
   },
   "overrides": {
+    "cross-spawn": "7.1.2",
     "glob": "14.0.6",
     "minimatch@>=7.0.0 <11.0.1": "11.0.9"
   }

@@ -83,11 +83,13 @@ Override glob меняет major транзитивного пакета: про
 
 В IT-0017 добавлены `npm run dev:web`, `npm run build:web`, `npm run preview:web`, `npm run format:web:check`, `npm run format:web` и `npm run test:e2e`. Vite запускает только web на 127.0.0.1:5173, preview сборки — на 127.0.0.1:4173. Корневой `.env` не читается web-конфигурацией (`envDir: false`). Браузерные тесты запускаются последовательно с одним worker в установленном Google Chrome (`channel: chrome`); приложение открывается по локальному URL, при необходимости тестовый runner запускает Vite сам. Отдельный браузер Playwright не требуется для текущей конфигурации.
 
-В `npm run check` включена проверка формата исходников web, браузерных тестов и Playwright-конфигурации. В IT-0021 настроены ESLint, Stylelint и Ruff; В IT-0022 настроен Vitest: `npm run test:unit:web`, тесты в `tests/unit`, Node-окружение, один worker без параллельных файлов. Настройки Vite/Vitest не загружают корневой .env. Команд запуска backend/worker, миграций и release ещё нет.
+В `npm run check` включена проверка формата исходников web, всех четырёх наборов тестов и Playwright-конфигурации. В IT-0021 настроены ESLint, Stylelint и Ruff; в IT-0022 настроен Vitest. В IT-0029 тесты сокращены до ключевых сценариев: `tests/unit` (Node), `tests/integration` (Node), `tests/component` (jsdom, Vue Test Utils), `tests/e2e` (Chrome, один worker). `npm test` запускает все наборы последовательно; `npm run test:unit:web`, `npm run test:integration:web`, `npm run test:component:web` и `npm run test:e2e` запускают каждый отдельно. Vitest использует один worker и последовательные файлы. Настройки Vite/Vitest не загружают корневой .env. Команд запуска backend/worker, миграций и release ещё нет.
+
+После чистой установки аудит обнаружил `cross-spawn@7.0.6` (Critical, Windows batch-file command injection) в дереве ESLint/cross-env. В IT-0029 закреплён точечный override `cross-spawn@7.1.2`; обновлён lock-файл, повторены `npm ci --ignore-scripts` и сетевой `npm run audit:dependencies` с разрешения владельца. Текущий аудит: 0 уязвимостей. Это проверка опубликованных advisories, не аудит исходников зависимостей.
 
 Для проверок Codex действует [порядок завершения рабочего сеанса](git-flow.md#завершение-рабочего-сеанса): временные процессы не оставляются после работы без явного поручения владельца. Ручные пользовательские сеансы запуска этим правилом не останавливаются.
 
-Для разработки общих UI-состояний добавлен `/preview/components`: маршрут существует только в dev-режиме, не входит в production-навигацию; браузерные тесты проверяют его отдельно от production build.
+Для разработки общих UI-состояний добавлен `/preview/components`: маршрут существует только в dev-режиме и не входит в production-навигацию. После сокращения набора в IT-0029 отдельный автоматический сценарий этого маршрута удалён; при изменении его компонентов нужна целевая ручная браузерная проверка.
 
 ## Учебные ответы frontend — IT-0022
 
