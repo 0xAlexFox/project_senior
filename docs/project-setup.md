@@ -1,12 +1,12 @@
 # Окружение и запуск проекта
 
-Актуализация: 25 ноября 2026 г. Основа без исходников подготовлена в IT-0014 по [архитектуре](application-architecture.md) и [технологиям](technology-decisions.md). В IT-0017 добавлены начальный frontend, его запуск, сборка и браузерные проверки. Backend, миграции и runner ещё не реализованы; инструменты Python и контракт OpenAPI сохранены.
+Актуализация: 3 декабря 2026 г. Основа без исходников подготовлена в IT-0014 по [архитектуре](application-architecture.md) и [технологиям](technology-decisions.md). В IT-0017 добавлены начальный frontend, его запуск, сборка и браузерные проверки. В IT-0030 отдельно проверен пробный Linux runner и транзакция очереди на искусственных данных; рабочие backend, миграции и runner приложения ещё не реализованы. Инструменты Python и контракт OpenAPI сохранены.
 
 ## Структура
 
 Шесть приватных npm workspaces с ES modules и общей версией 0.0.0: `apps/web`, `apps/api`, `apps/worker`, `packages/contracts`, `packages/backend`, `packages/conversion`. В manifests нет main/exports и команд запуска, ссылающихся на отсутствующие файлы. Межпакетные зависимости закреплены на локальную версию 0.0.0 и связываются npm workspaces.
 
-Каталоги web разделены на app/pages/features/shared/public; API — plugins и routes auth/app/v1/integrations; worker — jobs/runner/maintenance. Backend содержит modules identity/account/conversions/files, db/queue/storage/integrations/config; conversion — engines/validation. Подготовлены db/migrations, infra/api/web/runner/systemd, tests/integration/e2e/fixtures. Пустые каталоги сохраняются маркерами `.gitkeep`. В IT-0017 добавлены исходники Vue/JS/HTML/CSS web, конфигурации Vite/Playwright и `tests/e2e/frontend.spec.js`; SQL, backend/worker, Dockerfile и реальные fixtures конвертации ещё отсутствуют.
+Каталоги web разделены на app/pages/features/shared/public; API — plugins и routes auth/app/v1/integrations; worker — jobs/runner/maintenance. Backend содержит modules identity/account/conversions/files, db/queue/storage/integrations/config; conversion — engines/validation. Подготовлены db/migrations, infra/api/web/runner/systemd, tests/integration/e2e/fixtures. Пустые каталоги сохраняются маркерами `.gitkeep`. В IT-0017 добавлены исходники Vue/JS/HTML/CSS web, конфигурации Vite/Playwright и `tests/e2e/frontend.spec.js`; SQL, рабочие backend/worker и их Dockerfile отсутствуют. Искусственные fixtures и отдельный `Containerfile` пробного runner добавлены в IT-0030.
 
 ## Корневые настройки
 
@@ -77,6 +77,8 @@ Override glob меняет major транзитивного пакета: про
 
 ## Доступные команды
 
+Пробный TASK-00 воспроизводится из `scripts/task00-runner/` на подготовленном Linux-стенде с rootless Podman и отдельной БД. Генераторы `scripts/task00-image-probe.mjs` и `scripts/task00-docx-fixture.py` создают искусственные входы; `run-fixtures.sh`, `run-negative.sh`, `scripts/task00-runner-probe.sh` и `scripts/task00-transaction-probe.sh` проверяют движки, изоляцию и транзакцию. Фактические версии, команды и ограничения записаны в [IT-0030](history/IT-0030-task-00-experiment.md). Эти скрипты не запускают web/API/worker приложения и не входят в `npm test`.
+
 `npm ci` устанавливает зафиксированный граф; `.npmrc` запрещает lifecycle scripts. `npm run check` выполняет проверку документации, `npm ls --all`, формат настроек/исходников и `npm run lint`. `npm run format:check` проверяет формат, `npm run format` исправляет только перечисленные настройки; `npm run audit:dependencies` проверяет полный граф, включая dev-зависимости.
 
 `npm run db:config` проверяет Compose через установленный Docker; `npm run db:up` запускает и ожидает готовности локальной БД; `npm run db:stop` останавливает её без удаления volume. Эти команды требуют Docker Engine с Compose v2 и корректного локального `.env`. Ни одна из них не выполняется как часть npm install/check. Сервисы автоматически не запускаются, удаления данных в scripts нет.
@@ -126,13 +128,13 @@ Stylelint использует error-oriented `stylelint-config-recommended`, н
 | Node.js / npm | Локально доступны 24.19.0 / 12.0.2; требования закреплены в manifests |
 | PostgreSQL | Compose закрепляет официальный 18.7-bookworm по multi-platform digest; пароль обязателен, доступ только 127.0.0.1, volume соответствует PostgreSQL 18 |
 | Docker / Compose / Linux VM | В текущей командной среде отсутствуют; конфигурация проверяется по официальной схеме, контейнеры не запущены |
-| LibreOffice | Целевая ветка 26.8 из спецификации; локального soffice нет, установка и проверка внутри изолированного Linux-runner относятся к TASK-00 |
-| Runner и шрифты | Rootless runtime, UID/GID, лимиты, сеть и конкретный набор/версии шрифтов ещё требуют эксперимента TASK-00; произвольные значения не подставлены |
+| LibreOffice | На локальной macOS отсутствует; на отдельном VPS в TASK-00 проверена 26.2.7.3 внутри пробного runner |
+| Runner и шрифты | В TASK-00 проверены rootless Podman 5.7.0, отдельные mount, сеть `none`, лимиты и встроенный DejaVu Serif; это прототип, не worker приложения |
 | Браузерные проверки frontend | В IT-0017 использован установленный Google Chrome через Playwright; отдельные браузеры Playwright и Linux OS libraries не устанавливались |
 
-Образ PostgreSQL: [официальные теги](https://hub.docker.com/_/postgres), [multi-platform manifest 18.7-bookworm](https://github.com/docker-library/repo-info/blob/master/repos/postgres/remote/18.7-bookworm.md). Volume монтируется в `/var/lib/postgresql`, как требует официальный образ PostgreSQL 18. Начальная учётная запись БД — локальный администратор для подготовки; перед подключением приложения на TASK-01 создать отдельную ограниченную роль, не использовать bootstrap-администратора в API/worker. Тестовая БД и отдельные роли пока не создавались.
+Образ PostgreSQL для локального Compose: [официальные теги](https://hub.docker.com/_/postgres), [multi-platform manifest 18.7-bookworm](https://github.com/docker-library/repo-info/blob/master/repos/postgres/remote/18.7-bookworm.md). Volume монтируется в `/var/lib/postgresql`, как требует официальный образ PostgreSQL 18. Начальная учётная запись БД — локальный администратор для подготовки; перед подключением приложения на TASK-01 создать отдельную ограниченную роль, не использовать bootstrap-администратора в API/worker. Локальная Compose-БД не запускалась. На отдельном VPS в IT-0030 создана выделенная `task00_probe` с ограниченной ролью; она не является БД приложения.
 
-TASK-00 и TASK-01 остаются незавершёнными. Запуск и сборка начального frontend проверены в IT-0017; реальная конвертация, транзакции очереди, сетевая изоляция runner и миграции не проверены. Фактические результаты подготовки сохраняются в [истории IT-0014](history/IT-0014-project-foundation.md).
+TASK-00 завершена в объёме искусственного эксперимента [IT-0030](history/IT-0030-task-00-experiment.md). TASK-01 ещё не начата: реальный сервис конвертации, миграции, API/worker и их локальный запуск отсутствуют. Запуск и сборка начального frontend проверены в IT-0017; подготовка структуры сохранена в [истории IT-0014](history/IT-0014-project-foundation.md).
 
 ## Начальная реализация frontend — IT-0017
 
