@@ -1,9 +1,9 @@
 import { mkdir, open, realpath } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
 export function createStorage(root) {
-  if (!root || !resolve(root).startsWith(sep))
+  if (!root || !isAbsolute(root))
     throw new Error('Absolute STORAGE_ROOT is required')
   const base = resolve(root)
   function pathFor(key) {

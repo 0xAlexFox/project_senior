@@ -6,6 +6,10 @@ import { test } from 'node:test'
 import { createStorage } from '@converter/backend/storage'
 
 test('storage keeps keys inside private root', async () => {
+  assert.throws(
+    () => createStorage('relative/private'),
+    /Absolute STORAGE_ROOT/,
+  )
   const root = await mkdtemp(join(tmpdir(), 'converter-storage-'))
   const key = 'a'.repeat(32)
   try {
