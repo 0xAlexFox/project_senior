@@ -1,12 +1,12 @@
 # Окружение и запуск проекта
 
-Актуализация: 3 декабря 2026 г. Основа без исходников подготовлена в IT-0014 по [архитектуре](application-architecture.md) и [технологиям](technology-decisions.md). В IT-0017 добавлены начальный frontend, его запуск, сборка и браузерные проверки. В IT-0030 отдельно проверен пробный Linux runner и транзакция очереди на искусственных данных; рабочие backend, миграции и runner приложения ещё не реализованы. Инструменты Python и контракт OpenAPI сохранены.
+Актуализация: 4 декабря 2026 г. Основа без исходников подготовлена в IT-0014 по [архитектуре](application-architecture.md) и [технологиям](technology-decisions.md). В IT-0017 добавлены начальный frontend, его запуск, сборка и браузерные проверки. В IT-0030 отдельно проверен пробный Linux runner и транзакция очереди на искусственных данных; в IT-0031 добавлены каркас API/worker и миграции приложения; прикладные маршруты и рабочий runner ещё не реализованы. Инструменты Python и контракт OpenAPI сохранены.
 
 ## Структура
 
-Шесть приватных npm workspaces с ES modules и общей версией 0.0.0: `apps/web`, `apps/api`, `apps/worker`, `packages/contracts`, `packages/backend`, `packages/conversion`. В manifests нет main/exports и команд запуска, ссылающихся на отсутствующие файлы. Межпакетные зависимости закреплены на локальную версию 0.0.0 и связываются npm workspaces.
+Шесть приватных npm workspaces с ES modules и общей версией 0.0.0: `apps/web`, `apps/api`, `apps/worker`, `packages/contracts`, `packages/backend`, `packages/conversion`. Backend имеет именованные exports, API/worker — команды запуска; frontend по-прежнему использует учебные ответы. Межпакетные зависимости закреплены на локальную версию 0.0.0 и связываются npm workspaces.
 
-Каталоги web разделены на app/pages/features/shared/public; API — plugins и routes auth/app/v1/integrations; worker — jobs/runner/maintenance. Backend содержит modules identity/account/conversions/files, db/queue/storage/integrations/config; conversion — engines/validation. Подготовлены db/migrations, infra/api/web/runner/systemd, tests/integration/e2e/fixtures. Пустые каталоги сохраняются маркерами `.gitkeep`. В IT-0017 добавлены исходники Vue/JS/HTML/CSS web, конфигурации Vite/Playwright и `tests/e2e/frontend.spec.js`; SQL, рабочие backend/worker и их Dockerfile отсутствуют. Искусственные fixtures и отдельный `Containerfile` пробного runner добавлены в IT-0030.
+Каталоги web разделены на app/pages/features/shared/public; API — plugins и routes auth/app/v1/integrations; worker — jobs/runner/maintenance. Backend содержит modules identity/account/conversions/files, db/queue/storage/integrations/config; conversion — engines/validation. Подготовлены db/migrations, infra/api/web/runner/systemd, tests/integration/e2e/fixtures. Пустые каталоги сохраняются маркерами `.gitkeep`. В IT-0017 добавлены исходники Vue/JS/HTML/CSS web, конфигурации Vite/Playwright и `tests/e2e/frontend.spec.js`; В IT-0031 добавлены миграция, исходники каркаса API/worker и storage; Dockerfile рабочего приложения отсутствует. Искусственные fixtures и отдельный `Containerfile` пробного runner добавлены в IT-0030.
 
 ## Корневые настройки
 
@@ -73,7 +73,15 @@
 
 Начальное дерево содержало шесть Moderate-уведомлений, связанных с двумя транзитивными пакетами. В корневых overrides закреплены glob 14.0.6 и minimatch 11.0.9 только для уязвимого диапазона minimatch >=7.0.0 <11.0.1; совместимые старые ветки не заменяются без причины. Основания: [glob advisory](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) и [minimatch advisory](https://github.com/advisories/GHSA-g3hv-75wg-m249).
 
-Override glob меняет major транзитивного пакета: проверяются реальные потребители node-pg-migrate и js-beautify, API glob/globSync и editorconfig. Это не замена проверки миграций с БД на TASK-01. При обновлении родительских пакетов повторить аудит и совместимость; снять overrides, когда upstream явно использует исправленные версии. `audit fix --force` не применялся.
+Override glob меняет major транзитивного пакета: проверяются реальные потребители node-pg-migrate и js-beautify, API glob/globSync и editorconfig. Миграции с БД проверены в IT-0031. При обновлении родительских пакетов повторить аудит и совместимость; снять overrides, когда upstream явно использует исправленные версии. `audit fix --force` не применялся.
+
+## Серверный каркас TASK-01
+
+Установить зависимости: `npm ci --ignore-scripts`. Для проверки миграций нужна отдельная PostgreSQL 18 БД и `DATABASE_URL` в окружении серверного процесса; заполненный `.env` не импортируется браузерным приложением и не читается автоматически командами Node. Пример без настоящих секретов находится в корневом `.env.example`.
+
+Порядок первого запуска: `npm run db:migrate`, затем `npm run db:migrate:queue`, затем `npm run dev:api` и в другом терминале `npm run dev:worker`. API отвечает только на `GET /health/live` по `127.0.0.1:3000`; worker пока не получает задания. Миграции выполняются только явными командами; старты API/worker проверяют схему. Локальная macOS не имеет Docker/Compose: фактический запуск с отдельной БД проверен через временный SSH-туннель к VPS, см. [IT-0031](history/IT-0031-task-01-foundation.md). На первом Linux-сервере те же команды выполняются с серверным `DATABASE_URL` и приватным `STORAGE_ROOT`.
+
+Fake Telegram включается только в тестовом окружении и не отправляет сообщения. Полная регистрация, права, обработка файлов и интеграция UI относятся к следующим этапам.
 
 ## Доступные команды
 
@@ -85,7 +93,7 @@ Override glob меняет major транзитивного пакета: про
 
 В IT-0017 добавлены `npm run dev:web`, `npm run build:web`, `npm run preview:web`, `npm run format:web:check`, `npm run format:web` и `npm run test:e2e`. Vite запускает только web на 127.0.0.1:5173, preview сборки — на 127.0.0.1:4173. Корневой `.env` не читается web-конфигурацией (`envDir: false`). Браузерные тесты запускаются последовательно с одним worker в установленном Google Chrome (`channel: chrome`); приложение открывается по локальному URL, при необходимости тестовый runner запускает Vite сам. Отдельный браузер Playwright не требуется для текущей конфигурации.
 
-В `npm run check` включена проверка формата исходников web, всех четырёх наборов тестов и Playwright-конфигурации. В IT-0021 настроены ESLint, Stylelint и Ruff; в IT-0022 настроен Vitest. В IT-0029 тесты сокращены до ключевых сценариев: `tests/unit` (Node), `tests/integration` (Node), `tests/component` (jsdom, Vue Test Utils), `tests/e2e` (Chrome, один worker). `npm test` запускает все наборы последовательно; `npm run test:unit:web`, `npm run test:integration:web`, `npm run test:component:web` и `npm run test:e2e` запускают каждый отдельно. Vitest использует один worker и последовательные файлы. Настройки Vite/Vitest не загружают корневой .env. Команд запуска backend/worker, миграций и release ещё нет.
+В `npm run check` включена проверка формата исходников web, всех четырёх наборов тестов и Playwright-конфигурации. В IT-0021 настроены ESLint, Stylelint и Ruff; в IT-0022 настроен Vitest. В IT-0029 тесты сокращены до ключевых сценариев: `tests/unit` (Node), `tests/integration` (Node), `tests/component` (jsdom, Vue Test Utils), `tests/e2e` (Chrome, один worker). `npm test` запускает все наборы последовательно; `npm run test:unit:web`, `npm run test:integration:web`, `npm run test:component:web` и `npm run test:e2e` запускают каждый отдельно. Vitest использует один worker и последовательные файлы. Настройки Vite/Vitest не загружают корневой .env. Команды миграций и старта API/worker добавлены в IT-0031; release-команды ещё нет.
 
 После чистой установки аудит обнаружил `cross-spawn@7.0.6` (Critical, Windows batch-file command injection) в дереве ESLint/cross-env. В IT-0029 закреплён точечный override `cross-spawn@7.1.2`; обновлён lock-файл, повторены `npm ci --ignore-scripts` и сетевой `npm run audit:dependencies` с разрешения владельца. Текущий аудит: 0 уязвимостей. Это проверка опубликованных advisories, не аудит исходников зависимостей.
 
@@ -132,9 +140,9 @@ Stylelint использует error-oriented `stylelint-config-recommended`, н
 | Runner и шрифты | В TASK-00 проверены rootless Podman 5.7.0, отдельные mount, сеть `none`, лимиты и встроенный DejaVu Serif; это прототип, не worker приложения |
 | Браузерные проверки frontend | В IT-0017 использован установленный Google Chrome через Playwright; отдельные браузеры Playwright и Linux OS libraries не устанавливались |
 
-Образ PostgreSQL для локального Compose: [официальные теги](https://hub.docker.com/_/postgres), [multi-platform manifest 18.7-bookworm](https://github.com/docker-library/repo-info/blob/master/repos/postgres/remote/18.7-bookworm.md). Volume монтируется в `/var/lib/postgresql`, как требует официальный образ PostgreSQL 18. Начальная учётная запись БД — локальный администратор для подготовки; перед подключением приложения на TASK-01 создать отдельную ограниченную роль, не использовать bootstrap-администратора в API/worker. Локальная Compose-БД не запускалась. На отдельном VPS в IT-0030 создана выделенная `task00_probe` с ограниченной ролью; она не является БД приложения.
+Образ PostgreSQL для локального Compose: [официальные теги](https://hub.docker.com/_/postgres), [multi-platform manifest 18.7-bookworm](https://github.com/docker-library/repo-info/blob/master/repos/postgres/remote/18.7-bookworm.md). Volume монтируется в `/var/lib/postgresql`, как требует официальный образ PostgreSQL 18. Начальная учётная запись БД — локальный администратор для подготовки; для приложения нужна отдельная ограниченная роль, не bootstrap-администратор. Локальная Compose-БД не запускалась. На отдельном VPS в IT-0030 создана выделенная `task00_probe` с ограниченной ролью; она не является БД приложения.
 
-TASK-00 завершена в объёме искусственного эксперимента [IT-0030](history/IT-0030-task-00-experiment.md). TASK-01 ещё не начата: реальный сервис конвертации, миграции, API/worker и их локальный запуск отсутствуют. Запуск и сборка начального frontend проверены в IT-0017; подготовка структуры сохранена в [истории IT-0014](history/IT-0014-project-foundation.md).
+TASK-00 завершена в объёме искусственного эксперимента [IT-0030](history/IT-0030-task-00-experiment.md). TASK-01 выполнила каркас и миграции в [IT-0031](history/IT-0031-task-01-foundation.md); реальный сервис конвертации и пользовательские маршруты ещё отсутствуют. Запуск и сборка начального frontend проверены в IT-0017; подготовка структуры сохранена в [истории IT-0014](history/IT-0014-project-foundation.md).
 
 ## Начальная реализация frontend — IT-0017
 
