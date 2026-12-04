@@ -3,6 +3,13 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./db": "./src/db.js",
+    "./repositories": "./src/repositories.js",
+    "./storage": "./src/storage.js",
+    "./runner": "./src/runner.js",
+    "./telegram": "./src/telegram.js"
+  },
   "engines": {
     "node": ">=24.19.0 <25"
   },
