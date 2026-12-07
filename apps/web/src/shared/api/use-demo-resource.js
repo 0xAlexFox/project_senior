@@ -2,7 +2,7 @@ import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRetryDelay } from './use-retry-delay.js'
 import { demo } from './demo-client.js'
 // Stale reads cannot overwrite a newer page/state; no server authentication here.
-export function useDemoResource(request) {
+export function useDemoResource(request, access = {}) {
   const { remaining: retryIn, apply: delayRetry } = useRetryDelay()
   const data = shallowRef(null),
     error = ref(''),
@@ -10,11 +10,13 @@ export function useDemoResource(request) {
   let controller,
     disposed = false
   async function load() {
-    if (retryIn.value && demo.viewer) return
+    const viewer = access.viewer?.() ?? demo.viewer
+    const enabled = access.enabled?.() ?? demo.enabled
+    if (retryIn.value && viewer) return
     controller?.abort()
     const current = new AbortController()
     controller = current
-    if (!demo.enabled || !demo.viewer) {
+    if (!enabled || !viewer) {
       data.value = null
       error.value = ''
       loading.value = false
@@ -35,7 +37,13 @@ export function useDemoResource(request) {
     }
   }
   onMounted(load)
-  watch(() => [demo.enabled, demo.viewer], load)
+  watch(
+    () => [
+      access.enabled?.() ?? demo.enabled,
+      access.viewer?.() ?? demo.viewer,
+    ],
+    load,
+  )
   onBeforeUnmount(() => {
     disposed = true
     controller?.abort()

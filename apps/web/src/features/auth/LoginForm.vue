@@ -5,6 +5,7 @@ import BaseButton from '../../shared/ui/BaseButton.vue'
 import FormField from '../../shared/ui/FormField.vue'
 import NoticeMessage from '../../shared/ui/NoticeMessage.vue'
 import { demo, demoApi } from '../../shared/api/demo-client.js'
+import { real, realApi } from '../../shared/api/real-client.js'
 import { onBeforeUnmount } from 'vue'
 import { safeReturnPath } from '../../shared/config/return-path.js'
 import { useConversionDraft } from '../conversion/model.js'
@@ -76,11 +77,15 @@ async function submit() {
     document.getElementById(loginError.value ? 'login' : 'password')?.focus()
     return
   }
-  if (demo.enabled) {
+  if (real.enabled || demo.enabled) {
     busy.value = true
     try {
       controller = new AbortController()
-      await demoApi.signIn({ signal: controller.signal })
+      if (real.enabled)
+        await realApi.signIn(login.value, password.value, {
+          signal: controller.signal,
+        })
+      else await demoApi.signIn({ signal: controller.signal })
       if (!disposed)
         await router.push(
           safeReturnPath(

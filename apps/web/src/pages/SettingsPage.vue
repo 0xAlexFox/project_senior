@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { demo, demoApi } from '../shared/api/demo-client.js'
+import { real, realApi } from '../shared/api/real-client.js'
 import { useDemoResource } from '../shared/api/use-demo-resource.js'
 import { nameProblem, passwordProblem } from '../features/auth/validation.js'
 import { formatDate } from '../shared/lib/format.js'
@@ -19,7 +20,19 @@ import { useRetryDelay } from '../shared/api/use-retry-delay.js'
 const { remaining: profileRetry, apply: delayProfile } = useRetryDelay()
 const { remaining: passwordRetry, apply: delayPassword } = useRetryDelay()
 const router = useRouter()
-const { data, error, loading, load, retryIn } = useDemoResource(demoApi.profile)
+const api = real.enabled ? realApi : demoApi
+const viewer = computed(() => (real.enabled ? real.viewer : demo.viewer))
+const telegram = computed(() => (real.enabled ? real.telegram : demo.telegram))
+const codeCount = computed(() =>
+  real.enabled ? real.codeCount : demo.codeCount,
+)
+const codesConfirmed = computed(() =>
+  real.enabled ? real.codesConfirmed : demo.codesConfirmed,
+)
+const { data, error, loading, load, retryIn } = useDemoResource(api.profile, {
+  enabled: () => real.enabled || demo.enabled,
+  viewer: () => viewer.value,
+})
 const name = ref(''),
   zone = ref('Europe/Moscow'),
   profileBusy = ref(false),
@@ -65,7 +78,8 @@ const dirty = computed(
 )
 const expired = computed(
   () =>
-    demo.telegram.status === 'pending' && now.value >= demo.telegram.expiresAt,
+    telegram.value.status === 'pending' &&
+    now.value >= telegram.value.expiresAt,
 )
 const passwordErrors = computed(() =>
   passwordSubmitted.value
@@ -105,21 +119,22 @@ async function saveProfile() {
   profileMessage.value = ''
   const draft = { displayName: name.value, timeZone: zone.value }
   try {
-    const profile = await demoApi.updateProfile(
-      draft,
-      data.value.version,
-      options,
-    )
+    const profile = await api.updateProfile(draft, data.value.version, options)
     if (!controller.signal.aborted) {
       data.value = profile
       resetProfile()
-      profileMessage.value = 'Учебный профиль сохранён.'
+      profileMessage.value = real.enabled
+        ? 'Профиль сохранён.'
+        : 'Учебный профиль сохранён.'
     }
   } catch (failure) {
     if (!controller.signal.aborted) {
       delayProfile(failure)
       profileError.value = failure.message
-      if (failure.code === 'SETTINGS_CONFLICT') {
+      if (
+        failure.code === 'PROFILE_CONFLICT' ||
+        failure.code === 'SETTINGS_CONFLICT'
+      ) {
         await load()
         profileError.value =
           'Версия профиля изменилась. Ваш ввод сохранён. Сверьте актуальные данные и повторите сохранение либо отмените изменения.'
@@ -147,11 +162,21 @@ async function changePassword() {
   }
   passwordBusy.value = true
   try {
-    await demoApi.reauth(options)
-    await demoApi.changePassword(options)
+    if (real.enabled) {
+      await realApi.reauth(currentPassword.value, options)
+      await realApi.changePassword(
+        currentPassword.value,
+        newPassword.value,
+        options,
+      )
+    } else {
+      await demoApi.reauth(options)
+      await demoApi.changePassword(options)
+    }
     if (!controller.signal.aborted)
-      passwordMessage.value =
-        'Учебный ответ: пароль изменён, остальные сессии завершены. Текущая сессия продолжается.'
+      passwordMessage.value = real.enabled
+        ? 'Пароль изменён, остальные сессии завершены.'
+        : 'Учебный ответ: пароль изменён, остальные сессии завершены. Текущая сессия продолжается.'
   } catch (failure) {
     if (!controller.signal.aborted) {
       delayPassword(failure)
@@ -172,10 +197,10 @@ function request(value) {
 }
 function execute(requestOptions) {
   return {
-    telegram: demoApi.startTelegram,
-    disconnect: demoApi.disconnectTelegram,
-    codes: demoApi.regenerateCodes,
-    delete: demoApi.deleteAccount,
+    telegram: api.startTelegram,
+    disconnect: api.disconnectTelegram,
+    codes: api.regenerateCodes,
+    delete: api.deleteAccount,
   }[action.value](requestOptions)
 }
 async function complete(response) {
@@ -191,8 +216,11 @@ async function complete(response) {
     clearPasswords()
     await router.push('/')
   } else
-    securityMessage.value =
-      completed === 'disconnect'
+    securityMessage.value = real.enabled
+      ? completed === 'disconnect'
+        ? 'Привязка отключена.'
+        : 'Откройте ссылку бота и подтвердите подключение в Telegram.'
+      : completed === 'disconnect'
         ? 'Учебная привязка отключена.'
         : 'Учебный challenge создан. Настоящее сообщение боту не отправлялось.'
 }
@@ -213,9 +241,23 @@ async function confirmTelegram() {
   telegramBusy.value = true
   securityError.value = ''
   try {
-    await demoApi.confirmTelegram(options)
+    await api.confirmTelegram(options)
     if (!controller.signal.aborted)
-      securityMessage.value = 'Учебная привязка подтверждена с обеих сторон.'
+      securityMessage.value = real.enabled
+        ? 'Привязка подтверждена с обеих сторон.'
+        : 'Учебная привязка подтверждена с обеих сторон.'
+  } catch (failure) {
+    if (!controller.signal.aborted) securityError.value = failure.message
+  } finally {
+    if (!controller.signal.aborted) telegramBusy.value = false
+  }
+}
+async function refreshTelegram() {
+  if (!real.enabled || telegramBusy.value) return
+  telegramBusy.value = true
+  securityError.value = ''
+  try {
+    await realApi.pendingTelegram(options)
   } catch (failure) {
     if (!controller.signal.aborted) securityError.value = failure.message
   } finally {
@@ -227,10 +269,11 @@ async function cancelTelegram() {
   telegramBusy.value = true
   securityError.value = ''
   try {
-    await demoApi.cancelTelegram(options)
+    await api.cancelTelegram(options)
     if (!controller.signal.aborted)
-      securityMessage.value =
-        'Учебный challenge отменён. Прежняя привязка сохранена, если она была.'
+      securityMessage.value = real.enabled
+        ? 'Подключение отменено.'
+        : 'Учебный challenge отменён. Прежняя привязка сохранена, если она была.'
   } catch (failure) {
     if (!controller.signal.aborted) securityError.value = failure.message
   } finally {
@@ -242,10 +285,12 @@ async function acknowledgeCodes() {
   telegramBusy.value = true
   securityError.value = ''
   try {
-    await demoApi.confirmCodes(options)
+    await api.confirmCodes(options)
     if (!controller.signal.aborted) {
       codes.value = null
-      securityMessage.value = 'Получение учебных кодов подтверждено.'
+      securityMessage.value = real.enabled
+        ? 'Получение кодов подтверждено.'
+        : 'Получение учебных кодов подтверждено.'
     }
   } catch (failure) {
     if (!controller.signal.aborted) securityError.value = failure.message
@@ -259,7 +304,7 @@ function answerLeave(answer) {
   leaveAnswer = null
 }
 onBeforeRouteLeave(() =>
-  demo.viewer && (dirty.value || codes.value)
+  viewer.value && (dirty.value || codes.value)
     ? new Promise((resolve) => {
         leaveAnswer = resolve
         leaving.value = true
@@ -273,16 +318,21 @@ function beforeUnload(event) {
   }
 }
 watch(
-  () => demo.viewer,
+  () => viewer.value,
   (viewer) => {
     if (!viewer) {
       codes.value = null
       clearPasswords()
-      if (action.value !== 'delete' || demo.enabled) action.value = ''
+      if (action.value !== 'delete' || demo.enabled || real.enabled)
+        action.value = ''
     }
   },
 )
 onMounted(() => {
+  if (real.enabled && real.viewer)
+    realApi.telegramStatus(options).catch(() => {
+      securityError.value = 'Не удалось получить состояние Telegram.'
+    })
   clock = setInterval(() => {
     now.value = Date.now()
   }, 1000)
@@ -301,7 +351,7 @@ onBeforeUnmount(() => {
   <section class="stack settings-page">
     <h1>Настройки</h1>
     <p class="secondary">Профиль, пароль и способы восстановления</p>
-    <NoticeMessage v-if="!demo.enabled || !demo.viewer"
+    <NoticeMessage v-if="!(real.enabled || demo.enabled) || !viewer"
       >Настройки пока не подключены. Включите учебные ответы.</NoticeMessage
     >
     <LoadingState v-if="loading" />
@@ -364,8 +414,10 @@ onBeforeUnmount(() => {
       >
         <h2 class="panel-title">Пароль</h2>
         <p class="secondary">
-          После смены пароля другие сессии завершатся. Не вводите настоящий
-          пароль: это учебная проверка.
+          После смены пароля другие сессии завершатся.
+          <span v-if="!real.enabled"
+            >Не вводите настоящий пароль: это учебная проверка.</span
+          >
         </p>
         <PasswordField
           id="settings-current"
@@ -411,34 +463,67 @@ onBeforeUnmount(() => {
             connected: 'Подключён',
             disconnected: 'Не подключён',
             pending: 'Ожидает подтверждения',
-          }[demo.telegram.status]
+          }[telegram.status]
         }}</StatusBadge>
         <p>Открыть бота → Подтвердить в боте → Подтвердить здесь</p>
-        <template v-if="demo.telegram.status === 'pending'">
-          <p v-if="demo.telegram.previousConnected">
+        <template v-if="telegram.status === 'pending'">
+          <p v-if="telegram.previousConnected">
             Прежняя привязка продолжает действовать до подтверждения новой.
           </p>
           <NoticeMessage :tone="expired ? 'warning' : 'info'">{{
             expired
               ? 'Срок challenge истёк. Начните подключение заново.'
-              : 'Учебный challenge действует до ' +
+              : (real.enabled
+                  ? 'Подключение действует до '
+                  : 'Учебный challenge действует до ') +
                 formatDate(
-                  new Date(demo.telegram.expiresAt).toISOString(),
-                  demo.profile.timeZone,
+                  new Date(telegram.expiresAt).toISOString(),
+                  data.timeZone,
                 ) +
                 '.'
           }}</NoticeMessage>
-          <p>
+          <p v-if="!real.enabled">
             Это тестовый сценарий: подтвердите ответ учебного бота в панели
             «Учебные ответы и состояния». Внешний бот не открывается, сообщения
             не отправляются.
           </p>
-          <p class="caption">
-            Со стороны бота:
-            {{ demo.telegram.botConfirmed ? 'подтверждено' : 'ожидается' }}
+          <p v-if="real.enabled">
+            <a
+              :href="telegram.deepLink"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Открыть бота</a
+            >
           </p>
           <BaseButton
-            :disabled="telegramBusy || expired"
+            v-if="real.enabled"
+            variant="text"
+            :disabled="telegramBusy"
+            @click="refreshTelegram"
+            >Проверить подтверждение в боте</BaseButton
+          >
+          <p v-if="real.enabled && telegram.telegramUserId" class="caption">
+            Telegram ID для подтверждения: {{ telegram.telegramUserId }}.
+            Проверьте адресата перед продолжением.
+          </p>
+          <p class="caption">
+            Со стороны бота:
+            {{
+              real.enabled
+                ? telegram.telegramUserId
+                  ? 'подтверждено'
+                  : 'ожидается'
+                : telegram.botConfirmed
+                  ? 'подтверждено'
+                  : 'ожидается'
+            }}
+          </p>
+          <BaseButton
+            :disabled="
+              telegramBusy ||
+              expired ||
+              (real.enabled && !telegram.telegramUserId)
+            "
             :loading="telegramBusy"
             @click="confirmTelegram"
             >Подтвердить здесь</BaseButton
@@ -455,34 +540,35 @@ onBeforeUnmount(() => {
           :disabled="telegramBusy"
           @click="request('telegram')"
           >{{
-            demo.telegram.status === 'connected'
+            telegram.status === 'connected'
               ? 'Сменить Telegram'
-              : demo.telegram.status === 'pending'
+              : telegram.status === 'pending'
                 ? 'Начать подключение заново'
                 : 'Подключить Telegram'
           }}</BaseButton
         >
         <BaseButton
-          v-if="
-            demo.telegram.status === 'connected' ||
-            demo.telegram.previousConnected
-          "
+          v-if="telegram.status === 'connected' || telegram.previousConnected"
           variant="text"
-          :disabled="!demo.codeCount || !demo.codesConfirmed"
+          :disabled="!codeCount || !codesConfirmed"
           @click="request('disconnect')"
           >Отключить Telegram</BaseButton
         >
-        <p v-if="!demo.codeCount || !demo.codesConfirmed" class="caption">
+        <p v-if="!codeCount || !codesConfirmed" class="caption">
           Для отключения получите и подтвердите резервные коды.
         </p>
       </section>
       <section class="panel workspace-panel stack">
         <h2 class="panel-title">Резервные коды</h2>
         <p>
-          Осталось {{ demo.codeCount }} из 8 кодов. Новый набор аннулирует
-          прежний.
+          Осталось {{ codeCount }} из 8 кодов. Новый набор аннулирует прежний.
         </p>
-        <OneTimeCodes v-if="codes" :codes="codes" @done="acknowledgeCodes" />
+        <OneTimeCodes
+          v-if="codes"
+          :codes="codes"
+          :real="real.enabled"
+          @done="acknowledgeCodes"
+        />
         <BaseButton v-else variant="secondary" @click="request('codes')"
           >Выпустить новый набор</BaseButton
         >
@@ -499,7 +585,10 @@ onBeforeUnmount(() => {
         </p>
         <p class="caption">
           Физическая очистка файлов — до 24 часов, резервных копий — до 7 суток.
-          В учебной версии удаляются только синтетические данные вкладки.
+          <span v-if="!real.enabled"
+            >В учебной версии удаляются только синтетические данные
+            вкладки.</span
+          >
         </p>
         <BaseButton variant="danger" @click="request('delete')"
           >Удалить аккаунт</BaseButton

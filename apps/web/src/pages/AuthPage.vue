@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { demo, demoApi } from '../shared/api/demo-client.js'
+import { real, realApi } from '../shared/api/real-client.js'
 import {
   loginProblem,
   nameProblem,
@@ -100,7 +101,7 @@ async function submit() {
     document.querySelector('.auth-card [aria-invalid="true"]')?.focus()
     return
   }
-  if (!demo.enabled) {
+  if (!real.enabled && !demo.enabled) {
     message.value = 'Учебные ответы выключены. Данные никуда не отправлены.'
     clearSecrets()
     submitted.value = false
@@ -109,19 +110,32 @@ async function submit() {
   busy.value = true
   try {
     if (props.mode === 'register') {
-      const response = await demoApi.register(options)
+      const response = real.enabled
+        ? await realApi.register(
+            login.value,
+            name.value,
+            password.value,
+            options,
+          )
+        : await demoApi.register(options)
       if (!disposed) codes.value = response.recoveryCodes
     } else if (props.mode === 'reset') {
-      await demoApi.resetPassword(options)
+      if (real.enabled)
+        await realApi.resetPassword(password.value, confirmation.value, options)
+      else await demoApi.resetPassword(options)
       if (!disposed) done.value = true
     } else if (method.value === 'telegram' && !challenge.value) {
-      const response = await demoApi.requestRecovery(options)
+      const response = real.enabled
+        ? await realApi.requestRecovery(login.value, options)
+        : await demoApi.requestRecovery(options)
       if (!disposed) {
         attempts = 0
         challenge.value = true
         message.value =
           response.message +
-          ' Учебный ответ: настоящее сообщение не отправлялось.'
+          (real.enabled
+            ? ''
+            : ' Учебный ответ: настоящее сообщение не отправлялось.')
         deadline.value = Date.parse(response.expiresAt)
         resendAt.value = Date.now() + response.retryAfter * 1000
       }
@@ -129,9 +143,14 @@ async function submit() {
       if (method.value === 'telegram' && now.value >= deadline.value)
         throw new Error('Срок кода истёк. Запросите новый.')
       attempts += 1
-      await (method.value === 'backup'
-        ? demoApi.verifyBackup(options)
-        : demoApi.verifyRecovery(options))
+      if (real.enabled)
+        await (method.value === 'backup'
+          ? realApi.verifyBackup(login.value, code.value, options)
+          : realApi.verifyRecovery(code.value, options))
+      else
+        await (method.value === 'backup'
+          ? demoApi.verifyBackup(options)
+          : demoApi.verifyRecovery(options))
       if (!disposed) await router.push('/auth/reset')
     }
   } catch (error) {
@@ -158,8 +177,11 @@ async function finish() {
   if (busy.value || retryIn.value) return
   busy.value = true
   try {
-    await demoApi.confirmCodes(options)
-    await demoApi.signIn(options)
+    if (real.enabled) await realApi.confirmCodes(options)
+    else {
+      await demoApi.confirmCodes(options)
+      await demoApi.signIn(options)
+    }
     if (!disposed) {
       acknowledged.value = true
       codes.value = null
@@ -183,6 +205,12 @@ function answerLeave(answer) {
   leaveAnswer?.(answer)
   leaveAnswer = null
 }
+function beforeUnload(event) {
+  if (codes.value && !acknowledged.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
 onBeforeRouteLeave(() =>
   codes.value && !acknowledged.value
     ? new Promise((resolve) => {
@@ -198,19 +226,31 @@ watch([codes, done, challenge], async () => {
   heading?.setAttribute('tabindex', '-1')
   heading?.focus({ preventScroll: true })
 })
-onMounted(() => {
+onMounted(async () => {
+  window.addEventListener('beforeunload', beforeUnload)
   if (props.mode === 'recover' && route.query.reason === 'expired')
     message.value = 'Срок восстановления истёк. Подтвердите доступ заново.'
   clock = setInterval(() => {
     now.value = Date.now()
   }, 1000)
-  if (
-    props.mode === 'reset' &&
-    (!demo.enabled || !demo.resetUntil || demo.resetUntil <= Date.now())
-  )
-    router.replace('/auth/recover?reason=expired')
+  if (props.mode === 'reset') {
+    if (real.enabled) {
+      try {
+        if (!(await realApi.checkReset(options)))
+          router.replace('/auth/recover?reason=expired')
+      } catch {
+        router.replace('/auth/recover?reason=expired')
+      }
+    } else if (
+      !demo.enabled ||
+      !demo.resetUntil ||
+      demo.resetUntil <= Date.now()
+    )
+      router.replace('/auth/recover?reason=expired')
+  }
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', beforeUnload)
   controller.abort()
   disposed = true
   clearInterval(clock)
@@ -222,7 +262,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="auth-card panel stack" aria-labelledby="auth-title">
     <h1 id="auth-title">{{ title }}</h1>
-    <NoticeMessage
+    <NoticeMessage v-if="!real.enabled"
       >Формы работают на учебных ответах. Не вводите настоящие пароли и
       коды.</NoticeMessage
     >
@@ -231,14 +271,19 @@ onBeforeUnmount(() => {
     <NoticeMessage v-if="message">{{ message }}</NoticeMessage>
     <template v-if="done"
       ><p>
-        Учебный ответ: сессии, ключ и прежние резервные коды отозваны. Войдите
-        заново и выпустите новые коды.
+        Сессии, ключ и прежние резервные коды отозваны. Войдите заново и
+        выпустите новые коды.
       </p>
       <RouterLink to="/auth/login" class="button button-primary"
         >Войти</RouterLink
       ></template
     >
-    <OneTimeCodes v-else-if="codes" :codes="codes" @done="finish" />
+    <OneTimeCodes
+      v-else-if="codes"
+      :codes="codes"
+      :real="real.enabled"
+      @done="finish"
+    />
     <form v-else class="stack form-stack" novalidate @submit.prevent="submit">
       <BaseTabs
         v-if="mode === 'recover'"
@@ -364,7 +409,7 @@ onBeforeUnmount(() => {
       :open="leaving"
       id="leave-codes"
       title="Покинуть экран кодов?"
-      description="Учебные коды исчезнут. Их нельзя будет показать повторно."
+      description="Коды исчезнут. Их нельзя будет показать повторно."
       confirm-label="Покинуть"
       @close="answerLeave(false)"
       @confirm="answerLeave(true)"

@@ -1,5 +1,6 @@
 import { nextTick } from 'vue'
 import { demo } from '../shared/api/demo-client.js'
+import { real, realApi } from '../shared/api/real-client.js'
 import { safeReturnPath } from '../shared/config/return-path.js'
 import { createRouter, createWebHistory } from 'vue-router'
 import HomePage from '../pages/HomePage.vue'
@@ -70,16 +71,27 @@ export const router = createRouter({
 })
 
 // This is a preview navigation boundary, never server authorization.
-router.beforeEach((to) => {
-  if (/^\/account(?:\/|$)/.test(to.path) && !demo.viewer)
+router.beforeEach(async (to) => {
+  if (real.enabled && !real.checked) {
+    try {
+      await realApi.session()
+    } catch {
+      real.checked = true
+    }
+  }
+  const viewer = real.enabled ? real.viewer : demo.viewer
+  if (real.enabled && ['/account/files', '/account/api-key'].includes(to.path))
+    return '/account'
+  if (/^\/account(?:\/|$)/.test(to.path) && !viewer)
     return { path: '/auth/login', query: { next: to.path } }
-  if (demo.viewer && ['/auth/login', '/auth/register'].includes(to.path))
+  if (viewer && ['/auth/login', '/auth/register'].includes(to.path))
     return safeReturnPath(to.query.next)
-  if (
-    to.path === '/auth/reset' &&
-    (!demo.enabled || !demo.resetUntil || demo.resetUntil <= Date.now())
-  )
-    return { path: '/auth/recover', query: { reason: 'expired' } }
+  if (to.path === '/auth/reset') {
+    const valid = real.enabled
+      ? await realApi.checkReset().catch(() => false)
+      : demo.enabled && demo.resetUntil && demo.resetUntil > Date.now()
+    if (!valid) return { path: '/auth/recover', query: { reason: 'expired' } }
+  }
 })
 router.afterEach(async (to, from, failure) => {
   if (failure) return

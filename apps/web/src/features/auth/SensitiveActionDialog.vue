@@ -1,6 +1,7 @@
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { demoApi } from '../../shared/api/demo-client.js'
+import { real, realApi } from '../../shared/api/real-client.js'
 import { passwordProblem } from './validation.js'
 import BaseDialog from '../../shared/ui/BaseDialog.vue'
 import PasswordField from '../../shared/ui/PasswordField.vue'
@@ -48,7 +49,8 @@ async function confirm() {
   const options = { signal: controller.signal }
   let stage = 'reauth'
   try {
-    await demoApi.reauth(options)
+    if (real.enabled) await realApi.reauth(password.value, options)
+    else await demoApi.reauth(options)
     stage = 'action'
     const response = await props.execute(options)
     if (!disposed && current === generation && props.open)
@@ -86,7 +88,9 @@ onBeforeUnmount(() => {
     @close="$emit('close')"
     @confirm="confirm"
   >
-    <p class="caption">Учебная проверка. Не вводите настоящий пароль.</p>
+    <p v-if="!real.enabled" class="caption">
+      Учебная проверка. Не вводите настоящий пароль.
+    </p>
     <PasswordField
       :id="id + '-password'"
       v-model="password"

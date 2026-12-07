@@ -161,17 +161,17 @@ console.log(body.id, body.status); // Не выводить секрет и со
 
 | Путь | Поведение |
 | --- | --- |
-| `POST /api/auth/register` | login/displayName/password, 201 и обычная сессия; initialRecoveryCodes возвращаются только в этом ответе и показываются на onboarding-экране; дубликат логина 409 |
+| `POST /api/auth/register` | login/displayName/password, 201 и обычная сессия; initialRecoveryCodes и recoveryCodesGeneration возвращаются только в этом ответе и показываются на onboarding-экране; дубликат логина 409 |
 | `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/session` | Создать/отозвать текущую сессию, получить безопасное состояние/CSRF |
 | `POST /api/auth/reauth` | Проверить текущий пароль, маркер свежести до 5 минут |
 | `POST /api/auth/recovery/start` | login, всегда 202, challengeId; существование Telegram не раскрывается |
 | `POST /api/auth/recovery/verify` | challengeId + Telegram code или login + резервный код, ограниченная reset-cookie |
-| `POST /api/auth/password/reset` | Новый пароль по reset-cookie, отзыв сессий/ключа, 204 |
+| `GET /api/auth/password/reset`, `POST /api/auth/password/reset` | Проверка ограниченной reset-cookie; новый пароль по ней, отзыв сессий/ключа, 204 |
 | `GET/PATCH /api/app/profile` | displayName/timeZone; version/If-Match, конфликт 409 |
 | `GET/PATCH /api/app/settings` | saveNewResults, version/If-Match; первоначально false |
 | `GET /api/app/api-key`, `POST /api/app/api-key`, `DELETE /api/app/api-key` | Метаданные / выпуск или замена с reauth / отзыв с reauth |
-| `POST /api/app/telegram/link`, `POST /api/app/telegram/confirm`, `DELETE /api/app/telegram` | Одноразовая привязка, подтверждение исходным браузером, отключение с reauth |
-| `POST /api/app/recovery-codes` | Выпуск/перевыпуск с reauth; исходные коды один раз, хеши в БД |
+| `GET /api/app/telegram`, `POST /api/app/telegram/link`, `GET /api/app/telegram/pending`, `POST /api/app/telegram/confirm`, `DELETE /api/app/telegram/link`, `DELETE /api/app/telegram` | Состояние, одноразовая привязка, подтверждение ботом и исходным браузером, отмена challenge; отключение с reauth |
+| `POST /api/app/recovery-codes`, `POST /api/app/recovery-codes/confirm` | Выпуск/перевыпуск с reauth; исходные коды один раз, хеши в БД; подтверждение получения требует generation из того же ответа |
 | `POST /api/app/password` | Смена по текущему паролю, завершение остальных сессий, 204 |
 | `DELETE /api/app/account` | reauth и явное подтверждение, 202 на очистку, немедленный отзыв доступа |
 | `GET /api/app/formats` | Публичная конфигурация формы без персональных данных |

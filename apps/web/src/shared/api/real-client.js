@@ -1,0 +1,279 @@
+import { reactive } from 'vue'
+
+export const real = reactive({
+  enabled: import.meta.env.VITE_REAL_API === '1',
+  viewer: false,
+  checked: false,
+  user: null,
+  csrfToken: '',
+  resetUntil: null,
+  challengeId: null,
+  codesConfirmed: false,
+  codeCount: 0,
+  codesGeneration: null,
+  settingsVersion: null,
+  telegram: {
+    status: 'disconnected',
+    challengeId: null,
+    telegramUserId: null,
+    deepLink: null,
+    expiresAt: null,
+  },
+})
+
+async function request(
+  path,
+  { method = 'GET', body, headers = {}, signal } = {},
+) {
+  if (method !== 'GET' && !real.csrfToken) await realApi.session({ signal })
+  let response
+  try {
+    response = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      headers: {
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(method === 'GET' ? {} : { 'x-csrf-token': real.csrfToken }),
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
+    })
+  } catch {
+    throw new Error('Сервер недоступен. Повторите позже.')
+  }
+  const data = response.status === 204 ? null : await response.json()
+  if (!response.ok) {
+    const error = new Error(
+      data?.error?.message ?? 'Не удалось выполнить запрос.',
+    )
+    error.code = data?.error?.code ?? `HTTP_${response.status}`
+    error.retryAfter = Number(response.headers.get('retry-after')) || null
+    throw error
+  }
+  return data
+}
+
+export const realApi = {
+  async session(options = {}) {
+    const data = await request('/api/auth/session', options)
+    real.checked = true
+    real.viewer = data.authenticated
+    real.user = data.user ?? null
+    real.csrfToken = data.csrfToken
+    real.codesConfirmed = data.recoveryCodesConfirmed ?? false
+    real.codeCount = data.recoveryCodeCount ?? 0
+    return data
+  },
+  async signIn(login, password, options = {}) {
+    const data = await request('/api/auth/login', {
+      method: 'POST',
+      body: { login, password },
+      ...options,
+    })
+    real.viewer = true
+    real.user = data.user
+    return data
+  },
+  async signOut(options = {}) {
+    await request('/api/auth/logout', { method: 'POST', ...options })
+    real.viewer = false
+    real.user = null
+    real.csrfToken = ''
+  },
+  async register(login, displayName, password, options = {}) {
+    const data = await request('/api/auth/register', {
+      method: 'POST',
+      body: { login, displayName, password },
+      ...options,
+    })
+    real.viewer = true
+    real.user = data.user
+    real.codesConfirmed = false
+    real.codeCount = data.initialRecoveryCodes.length
+    real.codesGeneration = data.recoveryCodesGeneration
+    return { recoveryCodes: data.initialRecoveryCodes }
+  },
+  async requestRecovery(login, options = {}) {
+    const data = await request('/api/auth/recovery/start', {
+      method: 'POST',
+      body: { login },
+      ...options,
+    })
+    real.challengeId = data.challengeId
+    return {
+      ...data,
+      expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      retryAfter: 2,
+    }
+  },
+  async verifyRecovery(code, options = {}) {
+    const data = await request('/api/auth/recovery/verify', {
+      method: 'POST',
+      body: { challengeId: real.challengeId, code },
+      ...options,
+    })
+    real.resetUntil = Date.now() + data.resetExpiresInSeconds * 1000
+    return data
+  },
+  async verifyBackup(login, recoveryCode, options = {}) {
+    const data = await request('/api/auth/recovery/verify', {
+      method: 'POST',
+      body: { login, recoveryCode },
+      ...options,
+    })
+    real.resetUntil = Date.now() + data.resetExpiresInSeconds * 1000
+    return data
+  },
+  async checkReset(options = {}) {
+    const data = await request('/api/auth/password/reset', options)
+    real.resetUntil = data.valid ? Date.now() + 10 * 60_000 : null
+    return data.valid
+  },
+  async resetPassword(newPassword, confirmation, options = {}) {
+    await request('/api/auth/password/reset', {
+      method: 'POST',
+      body: { newPassword, confirmation },
+      ...options,
+    })
+    real.viewer = false
+    real.user = null
+    real.resetUntil = null
+  },
+  async reauth(password, options = {}) {
+    return request('/api/auth/reauth', {
+      method: 'POST',
+      body: { password },
+      ...options,
+    })
+  },
+  async profile(options = {}) {
+    return request('/api/app/profile', options)
+  },
+  async updateProfile(profile, version, options = {}) {
+    const data = await request('/api/app/profile', {
+      method: 'PATCH',
+      body: profile,
+      headers: { 'if-match': `"${version}"` },
+      ...options,
+    })
+    real.user = data
+    return data
+  },
+  async settings(options = {}) {
+    const data = await request('/api/app/settings', options)
+    real.settingsVersion = data.version
+    return data
+  },
+  async updateSaving(value, _version, options = {}) {
+    if (!real.settingsVersion) await realApi.settings(options)
+    const data = await request('/api/app/settings', {
+      method: 'PATCH',
+      body: { saveNewResults: value },
+      headers: { 'if-match': `"${real.settingsVersion}"` },
+      ...options,
+    })
+    real.settingsVersion = data.version
+    return realApi.accountProfile(options)
+  },
+  async accountProfile(options = {}) {
+    const [profile, settings] = await Promise.all([
+      realApi.profile(options),
+      realApi.settings(options),
+    ])
+    return { ...profile, saveToProfile: settings.saveNewResults }
+  },
+  async changePassword(currentPassword, newPassword, options = {}) {
+    await request('/api/app/password', {
+      method: 'POST',
+      body: { currentPassword, newPassword },
+      ...options,
+    })
+  },
+  async regenerateCodes(options = {}) {
+    const data = await request('/api/app/recovery-codes', {
+      method: 'POST',
+      ...options,
+    })
+    real.codesConfirmed = false
+    real.codeCount = data.recoveryCodes.length
+    real.codesGeneration = data.recoveryCodesGeneration
+    return data
+  },
+  async confirmCodes(options = {}) {
+    await request('/api/app/recovery-codes/confirm', {
+      method: 'POST',
+      body: { generation: real.codesGeneration },
+      ...options,
+    })
+    real.codesConfirmed = true
+    real.codesGeneration = null
+  },
+  async telegramStatus(options = {}) {
+    const data = await request('/api/app/telegram', options)
+    if (real.telegram.status !== 'pending')
+      real.telegram.status = data.linked ? 'connected' : 'disconnected'
+    return data
+  },
+  async startTelegram(options = {}) {
+    const data = await request('/api/app/telegram/link', {
+      method: 'POST',
+      ...options,
+    })
+    real.telegram = {
+      status: 'pending',
+      previousConnected: real.telegram.status === 'connected',
+      challengeId: data.challengeId,
+      telegramUserId: null,
+      deepLink: data.deepLink,
+      expiresAt: Date.now() + data.expiresInSeconds * 1000,
+    }
+    return data
+  },
+  async pendingTelegram(options = {}) {
+    if (!real.telegram.challengeId) return null
+    const data = await request(
+      `/api/app/telegram/pending?challengeId=${encodeURIComponent(real.telegram.challengeId)}`,
+      options,
+    )
+    real.telegram.telegramUserId = data.telegramUserId
+    return data
+  },
+  async confirmTelegram(options = {}) {
+    const pending = await realApi.pendingTelegram(options)
+    if (!pending?.botConfirmed || !pending.telegramUserId)
+      throw new Error('Сначала подтвердите подключение в Telegram.')
+    const data = await request('/api/app/telegram/confirm', {
+      method: 'POST',
+      body: {
+        challengeId: real.telegram.challengeId,
+        telegramUserId: pending.telegramUserId,
+      },
+      ...options,
+    })
+    if (data.linked) real.telegram.status = 'connected'
+    return data
+  },
+  async cancelTelegram(options = {}) {
+    await request('/api/app/telegram/link', { method: 'DELETE', ...options })
+    real.telegram.status = real.telegram.previousConnected
+      ? 'connected'
+      : 'disconnected'
+  },
+  async disconnectTelegram(options = {}) {
+    await request('/api/app/telegram', { method: 'DELETE', ...options })
+    real.telegram.status = 'disconnected'
+  },
+  async deleteAccount(options = {}) {
+    await request('/api/app/account', {
+      method: 'DELETE',
+      body: { confirmation: 'DELETE' },
+      ...options,
+    })
+    real.viewer = false
+    real.user = null
+  },
+  async activeJobs() {
+    return []
+  },
+}

@@ -9,31 +9,48 @@ import { accountLinks } from '../../shared/config/navigation.js'
 import PreviewControls from '../preview/PreviewControls.vue'
 import NoticeMessage from '../../shared/ui/NoticeMessage.vue'
 import { demo, demoApi } from '../../shared/api/demo-client.js'
+import { real, realApi } from '../../shared/api/real-client.js'
 import { clearConversionDraft } from '../../features/conversion/model.js'
 const route = useRoute()
 const router = useRouter()
 const profileMenu = ref(null)
+const signOutError = ref('')
 const auth = computed(() => route.path.startsWith('/auth/'))
 const account = computed(() => /^\/account(?:\/|$)/.test(route.path))
 const menuOpen = ref(false)
-watch(
-  () => demo.viewer,
-  (viewer, previous) => {
-    if (previous && !viewer) {
-      clearConversionDraft()
-      if (demo.enabled && /^\/account(?:\/|$)/.test(route.path))
-        router.replace({ path: '/auth/login', query: { next: route.path } })
-    }
-  },
+const viewer = computed(() => (real.enabled ? real.viewer : demo.viewer))
+const profileName = computed(() =>
+  real.enabled ? real.user?.displayName : demo.profile.displayName,
 )
+const visibleAccountLinks = computed(() =>
+  real.enabled
+    ? accountLinks.filter((link) =>
+        ['/account', '/account/settings'].includes(link.to),
+      )
+    : accountLinks,
+)
+watch(viewer, (viewer, previous) => {
+  if (previous && !viewer) {
+    clearConversionDraft()
+    if ((demo.enabled || real.enabled) && /^\/account(?:\/|$)/.test(route.path))
+      router.replace({ path: '/auth/login', query: { next: route.path } })
+  }
+})
 function closeProfile() {
   if (profileMenu.value) {
     profileMenu.value.open = false
     profileMenu.value.querySelector('summary')?.focus()
   }
 }
-function signOut() {
-  demoApi.signOut()
+async function signOut() {
+  signOutError.value = ''
+  try {
+    if (real.enabled) await realApi.signOut()
+    else demoApi.signOut()
+  } catch (error) {
+    signOutError.value = error.message
+    return
+  }
   menuOpen.value = false
   if (profileMenu.value) profileMenu.value.open = false
   router.push('/auth/login')
@@ -73,14 +90,14 @@ watch(
       </RouterLink>
       <template v-else>
         <details
-          v-if="demo.enabled && demo.viewer"
+          v-if="viewer"
           ref="profileMenu"
           class="desktop-profile"
           @keydown.esc="closeProfile"
         >
           <summary class="button button-secondary">Кабинет</summary>
           <div class="panel stack profile-menu">
-            <p>{{ demo.profile.displayName }}</p>
+            <p>{{ profileName }}</p>
             <RouterLink to="/account">Обзор</RouterLink
             ><RouterLink to="/account/settings">Настройки</RouterLink
             ><BaseButton variant="text" @click="signOut">Выйти</BaseButton>
@@ -88,9 +105,9 @@ watch(
         </details>
         <RouterLink
           v-else
-          :to="demo.enabled && demo.viewer ? '/account' : '/auth/login'"
+          :to="viewer ? '/account' : '/auth/login'"
           class="button button-secondary desktop-login"
-          >{{ demo.enabled && demo.viewer ? 'Кабинет' : 'Войти' }}</RouterLink
+          >{{ viewer ? 'Кабинет' : 'Войти' }}</RouterLink
         >
         <BaseButton
           class="mobile-menu-button"
@@ -110,34 +127,42 @@ watch(
           <RouterLink to="/api-docs">Документация API</RouterLink>
           <template v-if="account">
             <RouterLink
-              v-for="link in accountLinks"
+              v-for="link in visibleAccountLinks"
               :key="link.to"
               :to="link.to"
               :aria-current="route.path === link.to ? 'page' : undefined"
               >{{ link.label }}</RouterLink
             >
           </template>
-          <RouterLink v-if="!demo.viewer" to="/auth/login">Войти</RouterLink>
+          <RouterLink v-if="!viewer" to="/auth/login">Войти</RouterLink>
           <template v-else
             ><RouterLink to="/account">Кабинет</RouterLink
-            ><BaseButton variant="text" @click="signOut"
-              >Выйти из учебного кабинета</BaseButton
-            ></template
+            ><BaseButton variant="text" @click="signOut">{{
+              real.enabled ? 'Выйти' : 'Выйти из учебного кабинета'
+            }}</BaseButton></template
           >
         </nav>
       </template>
     </div>
   </header>
-  <NoticeMessage v-if="demo.enabled" class="preview-banner container"
+  <NoticeMessage
+    v-if="demo.enabled && !real.enabled"
+    class="preview-banner container"
     >Учебная версия. Данные вымышлены; сервер, авторизация и конвертация не
     подключены.</NoticeMessage
   >
   <NoticeMessage
-    v-if="demo.sessionReason === 'expired'"
+    v-if="!real.enabled && demo.sessionReason === 'expired'"
     tone="warning"
     class="preview-banner container"
     >Учебная сессия истекла. Войдите снова. Пароли, коды и выбранный исходник
     очищены; принятую задачу можно открыть из кабинета.</NoticeMessage
+  >
+  <NoticeMessage
+    v-if="signOutError"
+    tone="danger"
+    class="preview-banner container"
+    >{{ signOutError }}</NoticeMessage
   >
   <main id="main-content" tabindex="-1" :class="{ 'auth-main': auth }">
     <AccountLayout v-if="account"><slot /></AccountLayout>
@@ -147,5 +172,5 @@ watch(
     <RouterLink to="/privacy">Конфиденциальность</RouterLink>
     <RouterLink to="/api-docs">Документация API</RouterLink>
   </footer>
-  <PreviewControls />
+  <PreviewControls v-if="!real.enabled" />
 </template>

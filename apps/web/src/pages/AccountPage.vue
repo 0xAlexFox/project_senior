@@ -2,6 +2,7 @@
 import { onBeforeUnmount, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { demo, demoApi } from '../shared/api/demo-client.js'
+import { real, realApi } from '../shared/api/real-client.js'
 import { useDemoResource } from '../shared/api/use-demo-resource.js'
 import { formatDate } from '../shared/lib/format.js'
 import BaseButton from '../shared/ui/BaseButton.vue'
@@ -12,11 +13,17 @@ import EmptyState from '../shared/ui/EmptyState.vue'
 import NoticeMessage from '../shared/ui/NoticeMessage.vue'
 const { data, error, loading, load, retryIn } = useDemoResource(
   async (options) => {
+    if (real.enabled)
+      return { profile: await realApi.accountProfile(options), jobs: [] }
     const [profile, jobs] = await Promise.all([
       demoApi.profile(options),
       demoApi.activeJobs(options),
     ])
     return { profile, jobs }
+  },
+  {
+    enabled: () => real.enabled || demo.enabled,
+    viewer: () => (real.enabled ? real.viewer : demo.viewer),
   },
 )
 import { useRetryDelay } from '../shared/api/use-retry-delay.js'
@@ -31,14 +38,16 @@ async function changeSaving(value) {
   saveError.value = ''
   message.value = ''
   try {
-    const profile = await demoApi.updateSaving(
+    const profile = await (real.enabled ? realApi : demoApi).updateSaving(
       value,
       data.value.profile.version,
       { signal: controller.signal },
     )
     if (!controller.signal.aborted && data.value) {
       data.value = { ...data.value, profile }
-      message.value = 'Учебная настройка сохранена.'
+      message.value = real.enabled
+        ? 'Настройка сохранена.'
+        : 'Учебная настройка сохранена.'
     }
   } catch (failure) {
     if (!controller.signal.aborted) {
@@ -60,13 +69,17 @@ onBeforeUnmount(() => controller.abort())
   <section class="stack account-overview">
     <h1>Личный кабинет</h1>
     <p class="secondary">
-      Здравствуйте, {{ data?.profile.displayName || 'учебный пользователь' }}.
-      Все ваши файлы и задачи — в одном месте.
+      Здравствуйте, {{ data?.profile.displayName || 'пользователь' }}.
+      {{
+        real.enabled
+          ? 'Профиль и настройки подключены к серверу.'
+          : 'Все ваши файлы и задачи — в одном месте.'
+      }}
     </p>
-    <RouterLink to="/" class="button button-primary overview-convert"
-      >Конвертировать файл</RouterLink
-    >
-    <NoticeMessage v-if="!demo.enabled || !demo.viewer"
+    <RouterLink to="/" class="button button-primary overview-convert">{{
+      real.enabled ? 'На главную' : 'Конвертировать файл'
+    }}</RouterLink>
+    <NoticeMessage v-if="!real.enabled && (!demo.enabled || !demo.viewer)"
       >Кабинет пока не подключён. Включите учебные ответы или
       <RouterLink to="/auth/login">перейдите ко входу</RouterLink
       >.</NoticeMessage
@@ -95,8 +108,12 @@ onBeforeUnmount(() => controller.abort())
         }}</NoticeMessage>
         <p v-if="message" role="status">{{ message }}</p>
       </section>
-      <QuotaDisplay :quota="data.profile.quota" />
-      <section class="panel workspace-panel stack">
+      <QuotaDisplay v-if="!real.enabled" :quota="data.profile.quota" />
+      <NoticeMessage v-if="real.enabled"
+        >Конвертация, файлы и квота будут подключены на следующем
+        этапе.</NoticeMessage
+      >
+      <section v-else class="panel workspace-panel stack">
         <h2 class="panel-title">Активные задачи</h2>
         <template v-if="data.jobs.length">
           <div

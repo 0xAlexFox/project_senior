@@ -1,8 +1,17 @@
 <script setup>
+import { computed } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { accountLinks } from '../../shared/config/navigation.js'
+import { real } from '../../shared/api/real-client.js'
 
 const route = useRoute()
+const visibleLinks = computed(() =>
+  real.enabled
+    ? accountLinks.filter((link) =>
+        ['/account', '/account/settings'].includes(link.to),
+      )
+    : accountLinks,
+)
 </script>
 
 <template>
@@ -10,7 +19,7 @@ const route = useRoute()
     <aside class="account-sidebar">
       <nav aria-label="Разделы кабинета" class="account-navigation">
         <RouterLink
-          v-for="link in accountLinks"
+          v-for="link in visibleLinks"
           :key="link.to"
           :to="link.to"
           class="button button-secondary"
