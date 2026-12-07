@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import cookie from '@fastify/cookie'
 import { withTransaction } from '@converter/backend/db'
+import { revokeAccess } from '@converter/backend/access'
 import {
   hashPassword,
   newRecoveryCodes,
@@ -578,10 +579,7 @@ export async function authRoutes(app, { pool, config, telegram }) {
           actor.user_id,
           newHash,
         ])
-        await db.query(
-          'UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL',
-          [actor.user_id],
-        )
+        await revokeAccess(db, actor.user_id)
         await db.query(
           'UPDATE password_reset_sessions SET used_at = now() WHERE user_id = $1 AND used_at IS NULL',
           [actor.user_id],
@@ -851,14 +849,7 @@ export async function authRoutes(app, { pool, config, telegram }) {
           'UPDATE users SET password_hash = $2, recovery_codes_confirmed_at = NULL WHERE id = $1',
           [userId, newHash],
         )
-        await db.query(
-          'UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL',
-          [userId],
-        )
-        await db.query(
-          'UPDATE api_keys SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL',
-          [userId],
-        )
+        await revokeAccess(db, userId, { apiKeys: true })
         await db.query('DELETE FROM recovery_codes WHERE user_id = $1', [
           userId,
         ])
@@ -1208,14 +1199,7 @@ export async function authRoutes(app, { pool, config, telegram }) {
           'INSERT INTO account_deletions(user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING',
           [actor.user_id],
         )
-        await db.query(
-          'UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL',
-          [actor.user_id],
-        )
-        await db.query(
-          'UPDATE api_keys SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL',
-          [actor.user_id],
-        )
+        await revokeAccess(db, actor.user_id, { apiKeys: true })
         await db.query(
           `UPDATE conversion_jobs SET status = 'cancelled', stage = 'cancelled',
            finished_at = now(), lease_id = NULL, lease_until = NULL, version = version + 1

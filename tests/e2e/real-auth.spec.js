@@ -66,6 +66,14 @@ test('real API mode: register, acknowledge codes and open account', async ({
     page.getByText('Каждый код можно использовать только один раз.'),
   ).toBeVisible()
   await expect(page.getByText('Это учебные строки')).toHaveCount(0)
+  const savedState = await page.evaluate(() =>
+    JSON.stringify({
+      local: { ...localStorage },
+      session: { ...sessionStorage },
+    }),
+  )
+  expect(savedState).not.toContain('TEST-CODE-')
+  expect(savedState).not.toContain('a valid password 123')
   await page.getByLabel('Я сохранил резервные коды').check()
   await page.getByRole('button', { name: 'Продолжить' }).click()
   await expect(page).toHaveURL(/\/account$/)
@@ -73,6 +81,11 @@ test('real API mode: register, acknowledge codes and open account', async ({
     page.getByText('Профиль и настройки подключены к серверу.'),
   ).toBeVisible()
   await page.screenshot({ path: 'test-results/task02-real-account.png' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(
+    page.getByRole('heading', { name: 'Личный кабинет' }),
+  ).toBeVisible()
+  await page.screenshot({ path: 'test-results/task02-real-account-mobile.png' })
   expect(pageErrors).toEqual([])
   expect(calls).toContain('POST /api/auth/register')
   expect(calls).toContain('POST /api/app/recovery-codes/confirm')

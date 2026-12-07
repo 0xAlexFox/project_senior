@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomInt, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { createPool, assertSchema } from '@converter/backend/db'
-import { hashPassword } from '@converter/backend/auth-crypto'
+import { hashPassword, tokenHash } from '@converter/backend/auth-crypto'
 import { createFakeTelegram } from '@converter/backend/telegram'
 import { createApp } from '../../apps/api/src/app.js'
 
@@ -13,6 +13,7 @@ test('TASK-02 user, session, recovery and owner boundaries', async () => {
   process.env.NODE_ENV = 'test'
   const pool = createPool(process.env.DATABASE_URL)
   const telegram = createFakeTelegram()
+  const testClientIp = `198.18.${randomInt(256)}.${randomInt(1, 255)}`
   const secret = 'test-secret-with-more-than-thirty-two-characters'
   const app = createApp({
     pool,
@@ -46,6 +47,7 @@ test('TASK-02 user, session, recovery and owner boundaries', async () => {
       method,
       url,
       payload,
+      remoteAddress: testClientIp,
       headers: {
         cookie: [...jar].map(([key, value]) => `${key}=${value}`).join('; '),
         ...(method === 'GET' ? {} : { origin, 'x-csrf-token': csrf }),
@@ -57,6 +59,11 @@ test('TASK-02 user, session, recovery and owner boundaries', async () => {
   try {
     await assertSchema(pool)
     await app.ready()
+    const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 })
+    assert.equal(
+      (await (await fetch(`${baseUrl}/health/live`)).json()).status,
+      'ok',
+    )
     const initial = await send('GET', '/api/auth/session')
     assert.equal(initial.statusCode, 200)
     csrf = initial.json().csrfToken
@@ -96,6 +103,44 @@ test('TASK-02 user, session, recovery and owner boundaries', async () => {
     const session = await send('GET', '/api/auth/session')
     assert.equal(session.json().authenticated, true)
     assert.equal(session.json().recoveryCodesConfirmed, false)
+    assert.equal('initialRecoveryCodes' in session.json(), false)
+    const primarySessionToken = jar.get('converter_session')
+    assert.equal(
+      (await send('POST', '/api/auth/login', { login, password })).statusCode,
+      200,
+    )
+    assert.equal((await send('POST', '/api/auth/logout')).statusCode, 204)
+    assert.equal(
+      (await send('GET', '/api/auth/session')).json().authenticated,
+      false,
+    )
+    jar.set('converter_session', primarySessionToken)
+    assert.equal(
+      (await send('POST', '/api/auth/login', { login, password })).statusCode,
+      200,
+    )
+    await pool.query(
+      "UPDATE sessions SET last_seen_at = now() - interval '25 hours' WHERE token_hash = $1",
+      [tokenHash(jar.get('converter_session'))],
+    )
+    assert.equal(
+      (await send('GET', '/api/auth/session')).json().authenticated,
+      false,
+    )
+    jar.set('converter_session', primarySessionToken)
+    assert.equal(
+      (await send('POST', '/api/auth/login', { login, password })).statusCode,
+      200,
+    )
+    await pool.query(
+      "UPDATE sessions SET created_at = now() - interval '8 days', absolute_expiry = now() - interval '1 hour' WHERE token_hash = $1",
+      [tokenHash(jar.get('converter_session'))],
+    )
+    assert.equal(
+      (await send('GET', '/api/auth/session')).json().authenticated,
+      false,
+    )
+    jar.set('converter_session', primarySessionToken)
     const profile = await send('GET', '/api/app/profile')
     assert.equal(profile.json().login, login)
     const firstSessionToken = jar.get('converter_session')
@@ -179,25 +224,39 @@ test('TASK-02 user, session, recovery and owner boundaries', async () => {
       recoveryCode: newBackup,
     })
     assert.equal(verified.statusCode, 200, verified.body)
+    const firstResetToken = jar.get('converter_reset')
     const replay = await send('POST', '/api/auth/recovery/verify', {
       login,
       recoveryCode: newBackup,
     })
     assert.equal(replay.statusCode, 403)
+    const secondVerified = await send('POST', '/api/auth/recovery/verify', {
+      login,
+      recoveryCode: codes.json().recoveryCodes[1],
+    })
+    assert.equal(secondVerified.statusCode, 200, secondVerified.body)
+    const secondResetToken = jar.get('converter_reset')
     const nextPassword = 'another valid password 123'
+    const resetWith = (token) =>
+      send(
+        'POST',
+        '/api/auth/password/reset',
+        {
+          newPassword: nextPassword,
+          confirmation: nextPassword,
+        },
+        {
+          cookie: `converter_csrf=${jar.get('converter_csrf')}; converter_reset=${token}`,
+        },
+      )
     const resetResults = await Promise.all([
-      send('POST', '/api/auth/password/reset', {
-        newPassword: nextPassword,
-        confirmation: nextPassword,
-      }),
-      send('POST', '/api/auth/password/reset', {
-        newPassword: nextPassword,
-        confirmation: nextPassword,
-      }),
+      resetWith(firstResetToken),
+      resetWith(secondResetToken),
+      resetWith(firstResetToken),
     ])
     assert.deepEqual(
       resetResults.map((item) => item.statusCode).sort(),
-      [204, 403],
+      [204, 403, 403],
     )
     const oldSession = await send('GET', '/api/auth/session')
     assert.equal(oldSession.json().authenticated, false)
@@ -329,10 +388,21 @@ test('TASK-02 user, session, recovery and owner boundaries', async () => {
       ).statusCode,
       200,
     )
+    assert.equal(
+      (await send('DELETE', '/api/app/account', { confirmation: 'NO' }))
+        .statusCode,
+      400,
+    )
     const remove = await send('DELETE', '/api/app/account', {
       confirmation: 'DELETE',
     })
     assert.equal(remove.statusCode, 202, remove.body)
+    const deletion = await pool.query(
+      'SELECT queued_at, processed_at FROM account_deletions WHERE user_id = $1',
+      [registered.json().user.id],
+    )
+    assert.equal(deletion.rows.length, 1)
+    assert.equal(deletion.rows[0].processed_at, null)
     assert.equal(
       (await send('GET', '/api/auth/session')).json().authenticated,
       false,

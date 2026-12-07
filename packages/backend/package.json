@@ -9,6 +9,7 @@
     "./storage": "./src/storage.js",
     "./runner": "./src/runner.js",
     "./telegram": "./src/telegram.js",
+    "./access": "./src/access.js",
     "./auth-crypto": "./src/auth-crypto.js"
   },
   "engines": {
