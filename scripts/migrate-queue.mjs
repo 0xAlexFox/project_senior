@@ -6,6 +6,13 @@ const boss = new PgBoss({
   schema: 'app_queue',
   migrate: true,
 })
+boss.on('error', (error) => {
+  const code =
+    typeof error.code === 'string' && /^[A-Z0-9]{1,10}$/.test(error.code)
+      ? error.code
+      : 'UNKNOWN'
+  process.stderr.write(`Queue migration error: ${code}\n`)
+})
 try {
   await boss.start()
 } finally {

@@ -25,7 +25,7 @@ export async function findJob(db, actorId, jobId) {
 
 export async function listFiles(db, actorId) {
   const { rows } = await db.query(
-    'SELECT id, safe_name, mime_type, bytes, created_at FROM stored_files WHERE user_id = $1 AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND EXISTS (SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL) ORDER BY created_at DESC LIMIT 100',
+    "SELECT f.id, f.safe_name, f.mime_type, f.bytes, f.created_at FROM stored_files f JOIN conversion_jobs j ON j.id = f.job_id AND j.user_id = f.user_id AND j.result_id = f.id WHERE f.user_id = $1 AND f.deleted_at IS NULL AND f.expires_at IS NULL AND j.status = 'succeeded' AND EXISTS (SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL) ORDER BY f.created_at DESC LIMIT 100",
     [actorId],
   )
   return rows

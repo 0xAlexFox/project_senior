@@ -7,6 +7,13 @@ const boss = new PgBoss({
   schema: 'app_queue',
   migrate: false,
 })
+boss.on('error', (error) => {
+  const code =
+    typeof error.code === 'string' && /^[A-Z0-9]{1,10}$/.test(error.code)
+      ? error.code
+      : 'UNKNOWN'
+  process.stderr.write(`Queue background error: ${code}\n`)
+})
 try {
   await assertSchema(pool)
   await boss.start()

@@ -1,10 +1,22 @@
 import pg from 'pg'
 
-export const SCHEMA_VERSION = '1764800000000'
+export const SCHEMA_VERSION = '1796600000000'
 
 export function createPool(connectionString) {
   if (!connectionString) throw new Error('DATABASE_URL is required')
-  return new pg.Pool({ connectionString, max: 5 })
+  const pool = new pg.Pool({
+    connectionString,
+    max: 5,
+    connectionTimeoutMillis: 5_000,
+  })
+  pool.on('error', (error) => {
+    const code =
+      typeof error.code === 'string' && /^[A-Z0-9]{1,10}$/.test(error.code)
+        ? error.code
+        : 'UNKNOWN'
+    process.stderr.write(`Database pool background error: ${code}\n`)
+  })
+  return pool
 }
 
 export async function assertSchema(pool) {
@@ -17,15 +29,48 @@ export async function assertSchema(pool) {
 
 export async function withTransaction(pool, action) {
   const client = await pool.connect()
+  let destroy = false
+  let begun = false
+  let commitAttempted = false
+  let connectionError
+  const onClientError = (error) => {
+    connectionError = error
+    destroy = true
+    const code =
+      typeof error.code === 'string' && /^[A-Z0-9]{1,10}$/.test(error.code)
+        ? error.code
+        : 'UNKNOWN'
+    process.stderr.write(`Database transaction connection error: ${code}\n`)
+  }
+  client.on('error', onClientError)
   try {
     await client.query('BEGIN')
+    begun = true
     const result = await action(client)
+    if (connectionError) throw connectionError
+    commitAttempted = true
     await client.query('COMMIT')
     return result
   } catch (error) {
-    await client.query('ROLLBACK')
+    destroy ||= commitAttempted || !begun
+    if (begun) {
+      try {
+        await client.query('ROLLBACK')
+      } catch (rollbackError) {
+        destroy = true
+        throw new AggregateError(
+          [error, rollbackError],
+          'Transaction and rollback failed',
+          { cause: rollbackError },
+        )
+      }
+    }
     throw error
   } finally {
-    client.release()
+    try {
+      client.release(destroy)
+    } finally {
+      client.off('error', onClientError)
+    }
   }
 }
