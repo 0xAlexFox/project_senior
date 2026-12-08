@@ -83,6 +83,8 @@ Override glob меняет major транзитивного пакета: про
 
 Пользовательские маршруты TASK-02 прошли интеграционные проверки на отдельной PostgreSQL. Для запуска API нужны `PUBLIC_ORIGIN` и случайный `AUTH_SECRET` длиной от 32 символов; только для локального HTTP на localhost/127.0.0.1 допустим `ALLOW_INSECURE_LOCALHOST=1`. Web использует реальные маршруты при `VITE_REAL_API=1 npm run dev:web` и проксирует `/api` на `API_PROXY_TARGET` (по умолчанию `http://127.0.0.1:3000`); `PUBLIC_ORIGIN` должен совпадать с адресом браузера. Переменные Telegram задаются вместе: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`; для реальных сообщений webhook бота направляют на `/api/integrations/telegram/webhook` через HTTPS. Fake Telegram используется только в тестах. Обработка файлов относится к TASK-03.
 
+После переустановки учебный VPS восстановлен из версии TASK-02. Серверный запуск, учебные базы и результаты проверок описаны в [IT-0036](history/IT-0036-vps-restore.md).
+
 ## Доступные команды
 
 Пробный TASK-00 воспроизводится из `scripts/task00-runner/` на подготовленном Linux-стенде с rootless Podman и отдельной БД. Генераторы `scripts/task00-image-probe.mjs` и `scripts/task00-docx-fixture.py` создают искусственные входы; `run-fixtures.sh`, `run-negative.sh`, `scripts/task00-runner-probe.sh` и `scripts/task00-transaction-probe.sh` проверяют движки, изоляцию и транзакцию. Фактические версии, команды и ограничения записаны в [IT-0030](history/IT-0030-task-00-experiment.md). Эти скрипты не запускают web/API/worker приложения и не входят в `npm test`.
