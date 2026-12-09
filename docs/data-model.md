@@ -1,8 +1,8 @@
 # Модель данных
 
-Версия 0.4 · 7 декабря 2026 г.
+Версия 0.5 · 9 декабря 2026 г.
 
-Назначение: сущности, связи и правила сохранности данных для миграций и repositories. Основание: [ТЗ](product-requirements.md) и [API](api.md); границы доступа компонентов — в [архитектуре](application-architecture.md). Начальная миграция создана в TASK-01; реализация сценариев доступа и конвертации следует в TASK-02–04.
+Назначение: сущности, связи и правила сохранности данных для миграций и repositories. Основание: [ТЗ](product-requirements.md) и [API](api.md); границы доступа компонентов — в [архитектуре](application-architecture.md). Начальная миграция создана в TASK-01; сценарии доступа реализованы в TASK-02, жизненный цикл задач — в TASK-03; кабинет и внешний API следуют в TASK-04.
 
 ## 1. Сущности и ограничения
 
@@ -14,8 +14,9 @@
 | api_keys | userId, publicKeyId, hash секрета, mask, createdAt, lastUsedAt, revokedAt; максимум 1 активный |
 | telegram_links | userId и числовой telegramUserId уникальны, chatId, confirmedAt |
 | recovery_challenges / recovery_codes | Хеш кода/nonce, срок, счётчик попыток, usedAt; привязка к аккаунту и исходному challenge |
-| conversion_jobs | userId, source, conversion, status/stage, lease/version, attempts, save snapshot, input key/hash, resultId, errorCode, UTC-времена |
-| stored_files | userId, jobId уникален, storage key, безопасное имя, MIME, bytes, checksum, expiresAt/deletedAt |
+| conversion_jobs | userId, source, conversion, status/stage, lease/version, attempts, save snapshot, input key/hash, inputDeletedAt, resultId, errorCode, UTC-времена |
+| upload_claims | userId/route/key, токен, срок: временно занимает ключ идемпотентности до транзакции создания задачи |
+| stored_files | userId, jobId уникален, storage key, безопасное имя, MIME, bytes, checksum, expiresAt/deletedAt, physicallyDeletedAt |
 | quota_reservations | jobId уникален, bytes/slots, expiresAt; изменяется атомарно с задачей |
 | idempotency_records | userId/route/key уникальны, request fingerprint, jobId, expiresAt |
 | usage counters | userId + UTC bucket + категория; атомарные пределы запусков |
@@ -28,7 +29,7 @@
 - `users` владеет настройками, сессиями, ключами, Telegram-привязками, средствами восстановления, задачами и файлами. Проверенный userId обязателен во всех запросах к персональным данным.
 - `settings.userId` уникален; начальное сохранение выключено. Для профиля `users` также нужна версия для If-Match из API; конфликт обновления не затирает данные.
 - `conversion_jobs.userId` ссылается на владельца; задача фиксирует снимок сохранения. `stored_files.jobId` и `quota_reservations.jobId` ссылаются на задачу и уникальны; `conversion_jobs.resultId` составным FK указывает только на файл той же задачи и владельца. Результат может быть временным: в библиотеку попадают только постоянные файлы успешной задачи, ссылающейся на результат.
-- Создание задачи, резерв квоты, запись идемпотентности и enqueue выполняются одной транзакцией. Байты файла сохраняются долговечно до commit, а осиротевшие файлы убирает сборщик.
+- Временный `upload_claims` предотвращает одновременную загрузку по одному ключу; токен проверяется в транзакции после записи байтов. Создание задачи, резерв квоты, запись идемпотентности и enqueue выполняются одной транзакцией. Байты файла сохраняются долговечно до commit, а осиротевшие файлы убирает сборщик.
 - Публикация результата проверяет lease/версию, владельца и отмену, заменяет резерв фактическим размером. Старой попытке запрещено публиковать результат.
 - Код, связанный с challenge, имеет того же владельца по составному FK; резервный код может не иметь challenge. Использование recovery code атомарно; максимум один активный API-ключ обеспечивается ограничением БД. Исходные секреты не сохраняются.
 - TASK-02 добавляет `auth_attempts` для ограничений перебора, короткие `password_reset_sessions`, одноразовые `telegram_link_challenges` с владельцем сессии, `telegram_updates` для дедупликации webhook и поколение резервных кодов в `users`. Подтверждение относится к конкретному поколению. Таблица `account_deletions` сохраняет запрос физической очистки после немедленного логического удаления.

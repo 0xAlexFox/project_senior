@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { registerConversionRoutes } from './conversion-routes.js'
 import cookie from '@fastify/cookie'
 import { withTransaction } from '@converter/backend/db'
 import { revokeAccess } from '@converter/backend/access'
@@ -1222,4 +1223,11 @@ export async function authRoutes(app, { pool, config, telegram }) {
       return reply.code(202).send({ status: 'deletion_scheduled' })
     },
   )
+  if (config.conversion)
+    await registerConversionRoutes(app, {
+      pool,
+      ...config.conversion,
+      requireSession,
+      mutationAllowed,
+    })
 }

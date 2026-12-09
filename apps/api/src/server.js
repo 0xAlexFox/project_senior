@@ -2,8 +2,17 @@ import { createPool, assertSchema } from '@converter/backend/db'
 import { hashPassword } from '@converter/backend/auth-crypto'
 import { createTelegramBot } from '@converter/backend/telegram'
 import { createApp } from './app.js'
+import { createStorage } from '@converter/backend/storage'
+import { PgBoss } from 'pg-boss'
 
 const pool = createPool(process.env.DATABASE_URL)
+if (!process.env.STORAGE_ROOT) throw new Error('STORAGE_ROOT is required')
+const storage = createStorage(process.env.STORAGE_ROOT)
+const boss = new PgBoss({
+  connectionString: process.env.DATABASE_URL,
+  schema: 'app_queue',
+  migrate: false,
+})
 const publicOrigin = process.env.PUBLIC_ORIGIN
 const authSecret = process.env.AUTH_SECRET
 if (
@@ -51,6 +60,7 @@ const app = createApp({
     telegramEnabled,
     telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME,
     telegramWebhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET,
+    conversion: { storage, boss },
   },
   telegram: telegramEnabled
     ? createTelegramBot(process.env.TELEGRAM_BOT_TOKEN)
@@ -62,6 +72,7 @@ const app = createApp({
 })
 try {
   await assertSchema(pool)
+  await boss.start()
   await app.listen({
     host: apiHost,
     port: Number(process.env.API_PORT ?? 3000),
@@ -70,12 +81,14 @@ try {
   app.log.error(error)
   process.exitCode = 1
   await app.close()
+  await boss.stop()
   await pool.end()
 }
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, async () => {
     await app.close()
+    await boss.stop()
     await pool.end()
   })
 }

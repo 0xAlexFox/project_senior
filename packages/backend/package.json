@@ -10,7 +10,8 @@
     "./runner": "./src/runner.js",
     "./telegram": "./src/telegram.js",
     "./access": "./src/access.js",
-    "./auth-crypto": "./src/auth-crypto.js"
+    "./auth-crypto": "./src/auth-crypto.js",
+    "./conversions": "./src/conversions.js"
   },
   "engines": {
     "node": ">=24.19.0 <25"

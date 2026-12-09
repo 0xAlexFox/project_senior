@@ -15,6 +15,7 @@ boss.on('error', (error) => {
 })
 try {
   await boss.start()
+  await boss.createQueue('conversion', { retryLimit: 0, expireInSeconds: 180 })
 } finally {
   await boss.stop()
 }

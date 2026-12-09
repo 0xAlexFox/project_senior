@@ -2,8 +2,6 @@
 import { RouterLink } from 'vue-router'
 import ConverterCard from '../features/conversion/ConverterCard.vue'
 import AppIcon from '../shared/ui/AppIcon.vue'
-import NoticeMessage from '../shared/ui/NoticeMessage.vue'
-import { real } from '../shared/api/real-client.js'
 const facts = [
   ['file', 'Один файл за раз'],
   ['shield', 'Скачивание доступно только вам'],
@@ -38,11 +36,7 @@ const steps = ['Выберите файл', 'Запустите конверта
           >
         </div>
       </div>
-      <NoticeMessage v-if="real.enabled" class="container"
-        >Авторизация и настройки подключены. Конвертация файлов появится на
-        следующем этапе.</NoticeMessage
-      >
-      <ConverterCard v-else />
+      <ConverterCard />
       <aside class="mobile-summary">
         <p>Просто и по делу</p>
         <p class="caption secondary">

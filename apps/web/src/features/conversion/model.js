@@ -7,8 +7,9 @@ import {
   demoApi,
   rememberPreviewJob,
 } from '../../shared/api/demo-client.js'
+import { real, realApi } from '../../shared/api/real-client.js'
 
-// File objects exist only in this tab's memory: never URL, storage, or network.
+// File objects remain in this tab's memory until the user starts a real upload.
 const selectedFile = shallowRef(null)
 const directionId = ref('jpg_to_png')
 const selectionError = ref('')
@@ -17,6 +18,7 @@ const job = shallowRef(null)
 const pending = ref(false)
 const requestError = shallowRef(null)
 const phase = ref('idle')
+const uploadPercent = ref(0)
 let attempt = null
 let controller
 const retryAt = ref(0)
@@ -86,6 +88,7 @@ export function clearConversionDraft() {
   epoch += 1
   controller?.abort()
   phase.value = 'idle'
+  uploadPercent.value = 0
   rememberPreviewJob(null)
   selectedFile.value = null
   selectionError.value = ''
@@ -105,20 +108,34 @@ async function startConversion(saveToProfile) {
   const current = epoch
   pending.value = true
   phase.value = 'uploading'
+  uploadPercent.value = 0
   requestError.value = null
   attempt ||= {
     conversion: direction.value.id,
-    save: saveToProfile === true,
+    save: real.enabled ? saveToProfile : saveToProfile === true,
     key: crypto.randomUUID(),
   }
   controller = new AbortController()
   try {
-    const accepted = await demoApi.createJob(
-      attempt.conversion,
-      attempt.save,
-      attempt.key,
-      { signal: controller.signal },
-    )
+    const accepted = real.enabled
+      ? await realApi.createConversion(
+          selectedFile.value,
+          attempt.conversion,
+          attempt.key,
+          attempt.save,
+          {
+            signal: controller.signal,
+            onProgress: (sent, total) => {
+              uploadPercent.value = Math.min(
+                100,
+                Math.round((100 * sent) / total),
+              )
+            },
+          },
+        )
+      : await demoApi.createJob(attempt.conversion, attempt.save, attempt.key, {
+          signal: controller.signal,
+        })
     if (current === epoch) acceptJob(accepted)
   } catch (error) {
     if (current === epoch) {
@@ -134,20 +151,27 @@ function acceptJob(value) {
   job.value = value
   phase.value = 'accepted'
   requestError.value = null
-  rememberPreviewJob(value.id)
+  if (!real.enabled) rememberPreviewJob(value.id)
 }
 function cancelUpload() {
   controller?.abort()
 }
 async function restoreJob({ clearFile = false } = {}) {
-  if (!demo.enabled || !demo.viewer || job.value || pending.value) return
+  if (
+    !(real.enabled ? real.viewer : demo.enabled && demo.viewer) ||
+    job.value ||
+    pending.value
+  )
+    return
   const current = epoch
   pending.value = true
   phase.value = 'restoring'
   try {
-    const value = demo.job
-      ? await demoApi.job(demo.job.id)
-      : (await demoApi.activeJobs())[0]
+    const value = real.enabled
+      ? (await realApi.activeConversions())[0]
+      : demo.job
+        ? await demoApi.job(demo.job.id)
+        : (await demoApi.activeJobs())[0]
     if (current === epoch) {
       if (value) {
         if (clearFile) selectedFile.value = null
@@ -174,6 +198,7 @@ function temporaryConversion() {
 }
 export function useConversionDraft() {
   return {
+    uploadPercent,
     retryAt,
     phase,
     acceptJob,

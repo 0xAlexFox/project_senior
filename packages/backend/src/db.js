@@ -1,6 +1,6 @@
 import pg from 'pg'
 
-export const SCHEMA_VERSION = '1796700000001'
+export const SCHEMA_VERSION = '1796800000000'
 
 export function createPool(connectionString) {
   if (!connectionString) throw new Error('DATABASE_URL is required')

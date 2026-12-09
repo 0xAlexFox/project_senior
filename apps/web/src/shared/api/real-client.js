@@ -12,6 +12,7 @@ export const real = reactive({
   codeCount: 0,
   codesGeneration: null,
   settingsVersion: null,
+  saveToProfile: false,
   telegram: {
     status: 'disconnected',
     challengeId: null,
@@ -163,6 +164,7 @@ export const realApi = {
   async settings(options = {}) {
     const data = await request('/api/app/settings', options)
     real.settingsVersion = data.version
+    real.saveToProfile = data.saveNewResults
     return data
   },
   async updateSaving(value, _version, options = {}) {
@@ -174,7 +176,86 @@ export const realApi = {
       ...options,
     })
     real.settingsVersion = data.version
+    real.saveToProfile = data.saveNewResults
     return realApi.accountProfile(options)
+  },
+  async createConversion(
+    file,
+    conversion,
+    key,
+    save,
+    { signal, onProgress } = {},
+  ) {
+    if (!real.csrfToken) await realApi.session({ signal })
+    const body = new FormData()
+    body.append('file', file)
+    body.append('conversion', conversion)
+    if (save !== null) body.append('save_to_profile', String(save))
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', '/api/app/conversions')
+      xhr.withCredentials = true
+      xhr.timeout = 120_000
+      xhr.setRequestHeader('x-csrf-token', real.csrfToken)
+      xhr.setRequestHeader('idempotency-key', key)
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) onProgress?.(event.loaded, event.total)
+      }
+      xhr.onerror = () =>
+        reject(new Error('Сервер недоступен. Повторите позже.'))
+      xhr.ontimeout = () => reject(new Error('Время загрузки истекло.'))
+      xhr.onabort = () =>
+        reject(new DOMException('Передача прервана.', 'AbortError'))
+      xhr.onload = () => {
+        let data
+        try {
+          data = JSON.parse(xhr.responseText)
+        } catch {
+          data = null
+        }
+        if (xhr.status === 200 || xhr.status === 202) return resolve(data)
+        const error = new Error(
+          data?.error?.message ?? 'Не удалось отправить файл.',
+        )
+        error.code = data?.error?.code ?? `HTTP_${xhr.status}`
+        error.retryAfter = Number(xhr.getResponseHeader('retry-after')) || null
+        reject(error)
+      }
+      if (signal?.aborted) return xhr.abort()
+      signal?.addEventListener('abort', () => xhr.abort(), { once: true })
+      xhr.send(body)
+    })
+  },
+  async formats(options = {}) {
+    return request('/api/app/formats', options)
+  },
+  async conversion(id, options = {}) {
+    return request(`/api/app/conversions/${encodeURIComponent(id)}`, options)
+  },
+  async activeConversions(options = {}) {
+    return (await request('/api/app/conversions', options)).jobs
+  },
+  async cancelConversion(id, options = {}) {
+    return request(`/api/app/conversions/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      ...options,
+    })
+  },
+  async conversionDownload(id, options = {}) {
+    const response = await fetch(
+      `/api/app/conversions/${encodeURIComponent(id)}/file`,
+      {
+        credentials: 'same-origin',
+        signal: options.signal,
+      },
+    )
+    if (!response.ok) {
+      const data = await response.json().catch(() => null)
+      const error = new Error(data?.error?.message ?? 'Файл недоступен.')
+      error.code = data?.error?.code ?? `HTTP_${response.status}`
+      throw error
+    }
+    return response.blob()
   },
   async accountProfile(options = {}) {
     const [profile, settings] = await Promise.all([

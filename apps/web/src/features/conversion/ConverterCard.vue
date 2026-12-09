@@ -8,6 +8,7 @@ import AppIcon from '../../shared/ui/AppIcon.vue'
 import NoticeMessage from '../../shared/ui/NoticeMessage.vue'
 import BaseTabs from '../../shared/ui/BaseTabs.vue'
 import { demo, demoApi, getPreviewJobId } from '../../shared/api/demo-client.js'
+import { real, realApi } from '../../shared/api/real-client.js'
 import { previewFormats } from '../../shared/api/preview-formats.js'
 const {
   selectedFile,
@@ -45,7 +46,7 @@ async function loadConfig() {
   configController?.abort()
   configController = new AbortController()
   const controller = configController
-  if (!demo.enabled) {
+  if (!demo.enabled && !real.enabled) {
     formats.value = previewFormats
     configReady.value = true
     configError.value = ''
@@ -54,9 +55,18 @@ async function loadConfig() {
   configReady.value = false
   configError.value = ''
   try {
-    const response = await demoApi.formats({ signal: controller.signal })
+    const response = real.enabled
+      ? await realApi.formats({ signal: controller.signal })
+      : await demoApi.formats({ signal: controller.signal })
     if (!controller.signal.aborted) {
-      formats.value = response.formats
+      formats.value = real.enabled
+        ? previewFormats.map((format) => ({
+            ...format,
+            maxInputBytes:
+              response.formats.find((item) => item.id === format.id)
+                ?.maxBytes ?? format.maxInputBytes,
+          }))
+        : response.formats
       configReady.value = true
     }
   } catch (error) {
@@ -65,6 +75,10 @@ async function loadConfig() {
 }
 onMounted(() => {
   loadConfig()
+  if (real.enabled && real.viewer) {
+    void realApi.settings().catch(() => {})
+    void restoreJob({ clearFile: true })
+  }
   if (demo.enabled && demo.viewer) {
     if (typeof route.query.job === 'string' && route.query.job === demo.job?.id)
       restoreJob({ clearFile: true })
@@ -83,6 +97,7 @@ function drop(event) {
 }
 function submit() {
   if (!canContinue.value || locked.value || !configReady.value) return
+  if (real.enabled && real.viewer) return startConversion(null)
   if (demo.enabled && demo.viewer) return startConversion(demo.saveToProfile)
   return router.push('/auth/login')
 }
@@ -124,7 +139,7 @@ function submit() {
         ></NoticeMessage
       >
       <p v-if="!configReady && !configError" role="status" class="caption">
-        Загружаем учебные настройки…
+        Загружаем настройки…
       </p>
       <label v-if="images" class="sr-only" for="conversion-direction"
         >Направление конвертации</label
@@ -205,7 +220,12 @@ function submit() {
       }}</NoticeMessage>
     </div>
     <p id="continue-help" class="caption secondary">
-      <template v-if="demo.enabled && demo.viewer"
+      <template v-if="real.enabled && real.viewer"
+        >Сохранять результат в профиле:
+        {{ real.saveToProfile ? 'включено' : 'выключено' }}.
+        <RouterLink to="/account">Изменить в кабинете</RouterLink>.</template
+      >
+      <template v-else-if="demo.enabled && demo.viewer"
         >Сохранять результат в профиле:
         {{ demo.saveToProfile ? 'включено' : 'выключено' }}.
         <RouterLink to="/account">Изменить в кабинете</RouterLink>. Учебный
@@ -222,7 +242,9 @@ function submit() {
       :loading="pending"
       aria-describedby="continue-help"
       >{{
-        demo.enabled && demo.viewer ? 'Конвертировать' : 'Войти и продолжить'
+        (real.enabled && real.viewer) || (demo.enabled && demo.viewer)
+          ? 'Конвертировать'
+          : 'Войти и продолжить'
       }}</BaseButton
     >
     <NoticeMessage v-if="requestError" tone="danger">{{
