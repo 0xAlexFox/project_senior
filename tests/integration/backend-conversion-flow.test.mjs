@@ -394,6 +394,74 @@ test('TASK-03 PostgreSQL, HTTP, queue, isolated runner and private download', as
     assert.equal(foreign.statusCode, 404)
     assert.equal((await status(cancelledId)).status, 'cancelled')
     assert.equal(results.length, 3)
+
+    worker.kill('SIGTERM')
+    await new Promise((resolve) => worker.once('exit', resolve))
+    worker = null
+    const racing = await send(
+      'POST',
+      '/api/app/conversions',
+      firstBody.payload,
+      {
+        ...firstBody.headers,
+        'idempotency-key': randomUUID(),
+      },
+    )
+    assert.equal(racing.statusCode, 202, racing.body)
+    const racingId = racing.json().id
+    let reachedPublish
+    const atPublish = new Promise((resolve) => {
+      reachedPublish = resolve
+    })
+    let allowPublish
+    const publishGate = new Promise((resolve) => {
+      allowPublish = resolve
+    })
+    const delayedStorage = {
+      ...storage,
+      async putStream(...args) {
+        const saved = await storage.putStream(...args)
+        reachedPublish()
+        await publishGate
+        return saved
+      },
+    }
+    const racingWorker = processConversion(
+      pool,
+      delayedStorage,
+      process.env.RUNNER_IMAGE,
+      attempts,
+      racingId,
+    )
+    try {
+      await Promise.race([
+        atPublish,
+        new Promise((_, reject) =>
+          setTimeout(
+            () => reject(new Error('Runner did not reach publication')),
+            30_000,
+          ).unref(),
+        ),
+      ])
+      const lateCancel = await send(
+        'POST',
+        `/api/app/conversions/${racingId}/cancel`,
+      )
+      assert.equal(lateCancel.statusCode, 200, lateCancel.body)
+    } finally {
+      allowPublish()
+      await racingWorker
+    }
+    assert.equal((await status(racingId)).status, 'cancelled')
+    const { rows: lateFiles } = await pool.query(
+      'SELECT count(*)::int AS count FROM stored_files WHERE job_id=$1',
+      [racingId],
+    )
+    assert.equal(lateFiles[0].count, 0)
+    assert.equal(
+      (await send('GET', `/api/app/conversions/${racingId}/file`)).statusCode,
+      409,
+    )
   } finally {
     if (worker && worker.exitCode === null) {
       worker.kill('SIGTERM')
