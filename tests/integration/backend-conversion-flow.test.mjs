@@ -87,6 +87,7 @@ test('TASK-03 PostgreSQL, HTTP, queue, isolated runner and private download', as
       try {
         await db.query('BEGIN')
         await db.query('SET CONSTRAINTS ALL DEFERRED')
+        await db.query('DELETE FROM usage_counters WHERE user_id=$1', [id])
         await db.query('DELETE FROM upload_claims WHERE user_id=$1', [id])
         await db.query('DELETE FROM idempotency_records WHERE user_id=$1', [id])
         await db.query(
