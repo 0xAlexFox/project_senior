@@ -159,6 +159,8 @@ export async function acceptConversion({
   boss,
   userId,
   sessionHash,
+  apiKeyId,
+  source = 'web',
   claimToken,
   key,
   conversion,
@@ -184,13 +186,23 @@ export async function acceptConversion({
       [userId],
     )
     if (!owner.rows.length) throw new ConversionError(401, 'SESSION_EXPIRED')
-    const active = await db.query(
-      `SELECT 1 FROM sessions WHERE user_id=$1 AND token_hash=$2
-      AND revoked_at IS NULL AND absolute_expiry>clock_timestamp()
-      AND last_seen_at>clock_timestamp()-interval '24 hours' FOR UPDATE`,
-      [userId, sessionHash],
-    )
-    if (!active.rows.length) throw new ConversionError(401, 'SESSION_EXPIRED')
+    const active = apiKeyId
+      ? await db.query(
+          `SELECT 1 FROM api_keys WHERE user_id=$1 AND id=$2
+           AND revoked_at IS NULL FOR UPDATE`,
+          [userId, apiKeyId],
+        )
+      : await db.query(
+          `SELECT 1 FROM sessions WHERE user_id=$1 AND token_hash=$2
+           AND revoked_at IS NULL AND absolute_expiry>clock_timestamp()
+           AND last_seen_at>clock_timestamp()-interval '24 hours' FOR UPDATE`,
+          [userId, sessionHash],
+        )
+    if (!active.rows.length)
+      throw new ConversionError(
+        401,
+        apiKeyId ? 'INVALID_API_KEY' : 'SESSION_EXPIRED',
+      )
     const claim = await db.query(
       `SELECT 1 FROM upload_claims
       WHERE user_id=$1 AND key=$2 AND token=$3 AND expires_at>clock_timestamp() FOR UPDATE`,
@@ -267,8 +279,8 @@ export async function acceptConversion({
     const id = randomUUID()
     await db.query(
       `INSERT INTO conversion_jobs(id,user_id,source,conversion,save_snapshot,input_key,input_hash)
-      VALUES ($1,$2,'web',$3,$4,$5,$6)`,
-      [id, userId, format.direction, save, inputKey, inputHash],
+      VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [id, userId, source, format.direction, save, inputKey, inputHash],
     )
     if (save)
       await db.query(
@@ -315,7 +327,7 @@ export async function jobFor(pool, userId, id) {
   return rows[0] ?? null
 }
 
-export function publicJob(row) {
+export function publicJob(row, basePath = '/api/app') {
   const available =
     !!row.result_key &&
     !row.deleted_at &&
@@ -342,7 +354,7 @@ export function publicJob(row) {
           mimeType: row.mime_type,
           sizeBytes: Number(row.result_bytes),
           downloadPath: available
-            ? `/api/app/conversions/${row.id}/file`
+            ? `${basePath}/conversions/${row.id}/file`
             : null,
           available,
           expiresAt: row.expires_at,

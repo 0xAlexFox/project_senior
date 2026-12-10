@@ -31,7 +31,29 @@ const { remaining: saveRetry, apply: delaySave } = useRetryDelay()
 const saving = ref(false),
   saveError = ref(''),
   message = ref('')
+const summaryLoading = ref(false),
+  summaryError = ref('')
 const controller = new AbortController()
+async function loadSummary() {
+  if (summaryLoading.value || controller.signal.aborted) return
+  summaryLoading.value = true
+  summaryError.value = ''
+  try {
+    const [files, jobs] = await Promise.all([
+      realApi.files({ signal: controller.signal }),
+      realApi.activeConversions({ signal: controller.signal }),
+    ])
+    if (!controller.signal.aborted && data.value)
+      data.value = {
+        profile: { ...data.value.profile, quota: files.quota },
+        jobs,
+      }
+  } catch (failure) {
+    if (!controller.signal.aborted) summaryError.value = failure.message
+  } finally {
+    if (!controller.signal.aborted) summaryLoading.value = false
+  }
+}
 async function changeSaving(value) {
   if (saving.value || saveRetry.value || !data.value) return
   saving.value = true
@@ -44,7 +66,10 @@ async function changeSaving(value) {
       { signal: controller.signal },
     )
     if (!controller.signal.aborted && data.value) {
-      data.value = { ...data.value, profile }
+      data.value = {
+        ...data.value,
+        profile: { ...profile, quota: data.value.profile.quota },
+      }
       message.value = real.enabled
         ? 'Настройка сохранена.'
         : 'Учебная настройка сохранена.'
@@ -108,12 +133,21 @@ onBeforeUnmount(() => controller.abort())
         }}</NoticeMessage>
         <p v-if="message" role="status">{{ message }}</p>
       </section>
-      <QuotaDisplay v-if="!real.enabled" :quota="data.profile.quota" />
-      <NoticeMessage v-if="real.enabled"
-        >Конвертация, файлы и квота будут подключены на следующем
-        этапе.</NoticeMessage
+      <BaseButton
+        v-if="real.enabled"
+        variant="secondary"
+        :loading="summaryLoading"
+        @click="loadSummary"
+        >Обновить квоту и задачи</BaseButton
       >
-      <section v-else class="panel workspace-panel stack">
+      <NoticeMessage v-if="summaryError" tone="danger">{{
+        summaryError
+      }}</NoticeMessage>
+      <QuotaDisplay v-if="data.profile.quota" :quota="data.profile.quota" />
+      <section
+        v-if="!real.enabled || data.profile.quota"
+        class="panel workspace-panel stack"
+      >
         <h2 class="panel-title">Активные задачи</h2>
         <template v-if="data.jobs.length">
           <div

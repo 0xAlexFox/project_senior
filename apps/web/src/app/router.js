@@ -80,8 +80,6 @@ router.beforeEach(async (to) => {
     }
   }
   const viewer = real.enabled ? real.viewer : demo.viewer
-  if (real.enabled && ['/account/files', '/account/api-key'].includes(to.path))
-    return '/account'
   if (/^\/account(?:\/|$)/.test(to.path) && !viewer)
     return { path: '/auth/login', query: { next: to.path } }
   if (viewer && ['/auth/login', '/auth/register'].includes(to.path))

@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { registerConversionRoutes } from './conversion-routes.js'
+import { registerAccountRoutes } from './account-routes.js'
+import { authenticateApiKey } from '@converter/backend/api-keys'
+import { consumeAccountRequest } from '@converter/backend/rate-limit'
 import cookie from '@fastify/cookie'
 import { withTransaction } from '@converter/backend/db'
 import { revokeAccess } from '@converter/backend/access'
@@ -128,6 +131,12 @@ export async function authRoutes(app, { pool, config, telegram }) {
     if (!actor) {
       clearCookie(reply, sessionCookie)
       problem(reply, 401, 'SESSION_REQUIRED', 'Войдите в аккаунт.')
+      return null
+    }
+    if (!(await consumeAccountRequest(pool, actor.user_id))) {
+      reply.header('Retry-After', '2')
+      problem(reply, 429, 'RATE_LIMITED', 'Слишком много запросов.')
+      return null
     }
     return actor
   }
@@ -1230,4 +1239,39 @@ export async function authRoutes(app, { pool, config, telegram }) {
       requireSession,
       mutationAllowed,
     })
+  if (config.conversion)
+    await registerAccountRoutes(app, {
+      pool,
+      storage: config.conversion.storage,
+      requireSession,
+      mutationAllowed,
+      requireFresh,
+      withFreshActor,
+    })
+  if (config.conversion) {
+    const requireApiKey = async (request, reply) => {
+      const actor = await authenticateApiKey(
+        pool,
+        request.headers.authorization,
+      )
+      if (!actor) problem(reply, 401, 'INVALID_API_KEY', 'Ключ недействителен.')
+      if (!actor) return null
+      if (!(await consumeAccountRequest(pool, actor.user_id))) {
+        reply.header('Retry-After', '2')
+        problem(reply, 429, 'RATE_LIMITED', 'Слишком много запросов.')
+        return null
+      }
+      return actor
+    }
+    await registerConversionRoutes(app, {
+      pool,
+      ...config.conversion,
+      requireSession: requireApiKey,
+      mutationAllowed: () => null,
+      basePath: '/api/v1',
+      source: 'api',
+      external: true,
+      multipartRegistered: true,
+    })
+  }
 }

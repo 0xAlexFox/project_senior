@@ -2,6 +2,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { demo, demoApi } from '../shared/api/demo-client.js'
+import { real, realApi } from '../shared/api/real-client.js'
 import { useDemoResource } from '../shared/api/use-demo-resource.js'
 import { formatDate } from '../shared/lib/format.js'
 import SensitiveActionDialog from '../features/auth/SensitiveActionDialog.vue'
@@ -10,7 +11,13 @@ import CopyText from '../shared/ui/CopyText.vue'
 import LoadingState from '../shared/ui/LoadingState.vue'
 import NoticeMessage from '../shared/ui/NoticeMessage.vue'
 import StatusBadge from '../shared/ui/StatusBadge.vue'
-const { data, error, loading, load, retryIn } = useDemoResource(demoApi.key)
+const { data, error, loading, load, retryIn } = useDemoResource(
+  (options) => (real.enabled ? realApi : demoApi).key(options),
+  {
+    enabled: () => real.enabled || demo.enabled,
+    viewer: () => (real.enabled ? real.viewer : demo.viewer),
+  },
+)
 const action = ref(''),
   secret = ref(''),
   message = ref('')
@@ -22,18 +29,20 @@ function request(value) {
 }
 function execute(options) {
   return action.value === 'revoke'
-    ? demoApi.revokeKey(options)
-    : demoApi.createKey(options)
+    ? (real.enabled ? realApi : demoApi).revokeKey(options)
+    : (real.enabled ? realApi : demoApi).createKey(options)
 }
 function complete(response) {
   if (disposed) return
   if (action.value === 'revoke') {
     data.value = response
-    message.value = 'Учебный ключ отозван.'
+    message.value = real.enabled ? 'Ключ отозван.' : 'Учебный ключ отозван.'
   } else {
     data.value = response.key
     secret.value = response.secret
-    message.value = 'Учебный ключ выпущен. Сохраните его сейчас.'
+    message.value = real.enabled
+      ? 'Ключ выпущен. Сохраните его сейчас.'
+      : 'Учебный ключ выпущен. Сохраните его сейчас.'
   }
   action.value = ''
 }
@@ -51,7 +60,7 @@ async function failure(error) {
   }
 }
 watch(
-  () => demo.viewer,
+  () => (real.enabled ? real.viewer : demo.viewer),
   (viewer) => {
     if (!viewer) {
       secret.value = ''
@@ -69,7 +78,7 @@ onBeforeUnmount(() => {
   <section class="stack api-key-page">
     <h1>API-ключ</h1>
     <p class="secondary">Подключите конвертацию к своим программам.</p>
-    <NoticeMessage v-if="!demo.enabled || !demo.viewer"
+    <NoticeMessage v-if="!real.enabled && (!demo.enabled || !demo.viewer)"
       >API пока не подключён. Включите учебные ответы.</NoticeMessage
     >
     <LoadingState v-if="loading" />
@@ -90,23 +99,35 @@ onBeforeUnmount(() => {
       <p class="caption">
         {{
           data.createdAt
-            ? 'Выпущен ' + formatDate(data.createdAt, demo.profile.timeZone)
+            ? 'Выпущен ' +
+              formatDate(
+                data.createdAt,
+                real.enabled ? real.user?.timeZone : demo.profile.timeZone,
+              )
             : 'Ключ ещё не выпускался.'
         }}<br />{{
           data.lastUsedAt
             ? 'Последнее использование: ' +
-              formatDate(data.lastUsedAt, demo.profile.timeZone)
+              formatDate(
+                data.lastUsedAt,
+                real.enabled ? real.user?.timeZone : demo.profile.timeZone,
+              )
             : 'Ещё не использовался.'
         }}
       </p>
       <NoticeMessage v-if="message">{{ message }}</NoticeMessage>
       <template v-if="secret">
         <NoticeMessage tone="warning"
-          >Полный ключ показывается один раз. Это строка DEMO, она не
-          предоставляет доступ к API. Храните реальные ключи вне исходников, URL
-          и переписки.</NoticeMessage
+          >Полный ключ показывается один раз.
+          <template v-if="!real.enabled"
+            >Это строка DEMO, она не предоставляет доступ к API.</template
+          >
+          Храните реальные ключи вне исходников, URL и переписки.</NoticeMessage
         >
-        <CopyText :value="secret" label="Полный учебный API-ключ" />
+        <CopyText
+          :value="secret"
+          :label="real.enabled ? 'Полный API-ключ' : 'Полный учебный API-ключ'"
+        />
         <BaseButton variant="text" @click="secret = ''"
           >Я сохранил ключ — скрыть</BaseButton
         >

@@ -257,12 +257,58 @@ export const realApi = {
     }
     return response.blob()
   },
+  async searchFiles(criteria, options = {}) {
+    const query = new URLSearchParams()
+    if (criteria.page > 1) query.set('page', String(criteria.page))
+    if (criteria.format) query.set('format', criteria.format)
+    if (criteria.source) query.set('source', criteria.source)
+    if (criteria.sort === 'oldest') query.set('sort', 'oldest')
+    return request(`/api/app/files/search?${query}`, {
+      method: 'POST',
+      body: { query: criteria.query || '' },
+      ...options,
+    })
+  },
+  async files(options = {}) {
+    return request('/api/app/files', options)
+  },
+  async deleteFile(id, options = {}) {
+    return request(`/api/app/files/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      ...options,
+    })
+  },
+  async fileDownload(id, options = {}) {
+    const response = await fetch(
+      `/api/app/files/${encodeURIComponent(id)}/file`,
+      { credentials: 'same-origin', signal: options.signal },
+    )
+    if (!response.ok) {
+      const data = await response.json().catch(() => null)
+      const error = new Error(data?.error?.message ?? 'Файл недоступен.')
+      error.code = data?.error?.code ?? `HTTP_${response.status}`
+      throw error
+    }
+    return response.blob()
+  },
+  async key(options = {}) {
+    return request('/api/app/api-key', options)
+  },
+  async createKey(options = {}) {
+    return request('/api/app/api-key', { method: 'POST', ...options })
+  },
+  async revokeKey(options = {}) {
+    return request('/api/app/api-key', { method: 'DELETE', ...options })
+  },
   async accountProfile(options = {}) {
     const [profile, settings] = await Promise.all([
       realApi.profile(options),
       realApi.settings(options),
     ])
-    return { ...profile, saveToProfile: settings.saveNewResults }
+    return {
+      ...profile,
+      saveToProfile: settings.saveNewResults,
+    }
   },
   async changePassword(currentPassword, newPassword, options = {}) {
     await request('/api/app/password', {

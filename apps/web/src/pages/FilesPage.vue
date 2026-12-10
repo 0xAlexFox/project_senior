@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { demo, demoApi } from '../shared/api/demo-client.js'
+import { real, realApi } from '../shared/api/real-client.js'
 import { normalizeFileQuery } from '../shared/api/file-query.js'
 import { useDemoResource } from '../shared/api/use-demo-resource.js'
 import {
@@ -36,7 +37,7 @@ const controller = new AbortController()
 let debounce
 const { data, error, loading, load, retryIn } = useDemoResource(
   async (options) => {
-    const result = await demoApi.searchFiles(
+    const result = await (real.enabled ? realApi : demoApi).searchFiles(
       { ...normalizeFileQuery(route.query), query: query.value },
       options,
     )
@@ -46,6 +47,10 @@ const { data, error, loading, load, retryIn } = useDemoResource(
     )
       await router.replace({ query: urlQuery(result.page) })
     return result
+  },
+  {
+    enabled: () => real.enabled || demo.enabled,
+    viewer: () => (real.enabled ? real.viewer : demo.viewer),
   },
 )
 const pages = computed(() =>
@@ -103,12 +108,16 @@ async function remove() {
   const id = selected.value.id
   const index = data.value.items.findIndex((file) => file.id === id)
   try {
-    await demoApi.deleteFile(id, { signal: controller.signal })
+    await (real.enabled ? realApi : demoApi).deleteFile(id, {
+      signal: controller.signal,
+    })
     if (controller.signal.aborted) return
     selected.value = null
     await load()
     if (controller.signal.aborted) return
-    message.value = 'Учебный файл удалён. Доступ к нему закрыт.'
+    message.value = real.enabled
+      ? 'Файл удалён. Доступ к нему закрыт.'
+      : 'Учебный файл удалён. Доступ к нему закрыт.'
     await nextTick()
     const next = data.value?.items[Math.min(index, data.value.items.length - 1)]
     const focusTarget =
@@ -129,12 +138,28 @@ async function download(file) {
   writeError.value = ''
   message.value = ''
   try {
-    const result = await demoApi.fileDownload(file.id, {
-      signal: controller.signal,
-    })
+    const result = await (real.enabled ? realApi : demoApi).fileDownload(
+      file.id,
+      {
+        signal: controller.signal,
+      },
+    )
     if (!controller.signal.aborted) {
-      startDemoDownload(result)
-      message.value = 'Скачивание независимого DEMO-образца передано браузеру.'
+      if (real.enabled) {
+        const url = URL.createObjectURL(result)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = file.fileName
+        document.body.append(link)
+        link.click()
+        link.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 60_000)
+        message.value = 'Скачивание передано браузеру.'
+      } else {
+        startDemoDownload(result)
+        message.value =
+          'Скачивание независимого DEMO-образца передано браузеру.'
+      }
     }
   } catch (failure) {
     if (!controller.signal.aborted) {
@@ -157,7 +182,7 @@ onBeforeUnmount(() => {
   <section class="stack files-page">
     <h1 ref="heading" tabindex="-1">Мои файлы</h1>
     <p class="secondary">Сохранённые результаты конвертации</p>
-    <NoticeMessage v-if="!demo.enabled || !demo.viewer"
+    <NoticeMessage v-if="!real.enabled && (!demo.enabled || !demo.viewer)"
       >Список пока не подключён. Включите учебные ответы.
       <RouterLink to="/auth/login">Войти</RouterLink></NoticeMessage
     >
@@ -227,7 +252,7 @@ onBeforeUnmount(() => {
       <div v-if="data.items.length" class="panel workspace-panel file-list">
         <table>
           <caption class="sr-only">
-            Учебные сохранённые файлы
+            Сохранённые файлы
           </caption>
           <thead>
             <tr>
@@ -245,7 +270,12 @@ onBeforeUnmount(() => {
               <td data-label="Формат">{{ file.format.toUpperCase() }}</td>
               <td data-label="Размер">{{ formatBytes(file.sizeBytes) }}</td>
               <td data-label="Дата">
-                {{ formatDate(file.createdAt, demo.profile.timeZone) }}
+                {{
+                  formatDate(
+                    file.createdAt,
+                    real.enabled ? real.user?.timeZone : demo.profile.timeZone,
+                  )
+                }}
               </td>
               <td data-label="Источник">
                 {{ file.source === 'web' ? 'Сайт' : 'API' }}
@@ -299,7 +329,7 @@ onBeforeUnmount(() => {
         >
       </nav>
     </template>
-    <p class="caption">
+    <p v-if="!real.enabled" class="caption">
       Скачивается самостоятельный DEMO-образец. Реальное хранение и конвертация
       не подключены.
     </p>

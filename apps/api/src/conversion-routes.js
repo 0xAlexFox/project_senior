@@ -38,37 +38,84 @@ function error(reply, status, code) {
 
 export async function registerConversionRoutes(
   app,
-  { pool, boss, storage, requireSession, mutationAllowed },
+  {
+    pool,
+    boss,
+    storage,
+    requireSession,
+    mutationAllowed,
+    basePath = '/api/app',
+    source = 'web',
+    external = false,
+    multipartRegistered = false,
+  },
 ) {
-  await app.register(multipart, {
-    throwFileSizeLimit: true,
-    limits: {
-      fileSize: 20 * 1024 * 1024,
-      files: 1,
-      fields: 2,
-      parts: 3,
-      fieldSize: 64,
-      fieldNameSize: 32,
-      headerPairs: 8,
-    },
+  if (!multipartRegistered)
+    await app.register(multipart, {
+      throwFileSizeLimit: true,
+      limits: {
+        fileSize: 20 * 1024 * 1024,
+        files: 1,
+        fields: 2,
+        parts: 3,
+        fieldSize: 64,
+        fieldNameSize: 32,
+        headerPairs: 8,
+      },
+    })
+
+  app.get(`${basePath}/formats`, async (request, reply) => {
+    if (external && !(await requireSession(request, reply))) return
+    return external
+      ? {
+          formats: Object.entries(FORMATS).map(([id, value]) => ({
+            id,
+            inputExtensions:
+              value.extension === '.jpg'
+                ? ['.jpg', '.jpeg']
+                : [value.extension],
+            inputMimeType:
+              value.direction === 'docx-to-pdf'
+                ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                : value.direction === 'jpeg-to-png'
+                  ? 'image/jpeg'
+                  : 'image/png',
+            outputMimeType: value.mime,
+            maxInputBytes: value.maxBytes,
+            maxOutputBytes: 50 * 1024 * 1024,
+            maxOutputPages: value.direction === 'docx-to-pdf' ? 200 : null,
+            timeoutSeconds: value.direction === 'docx-to-pdf' ? 120 : 30,
+          })),
+          limits: {
+            maxRequestBytes: MAX_BODY,
+            maxActiveJobsPerUser: 2,
+            startsPerMinute: 10,
+            startsPerDayUTC: 100,
+            statusRequestsPerMinute: 120,
+            maxQueuedJobs: 100,
+            queueTimeoutSeconds: 600,
+            temporaryResultSeconds: 3600,
+            maxSavedFiles: 100,
+            maxSavedBytes: 500 * 1024 * 1024,
+          },
+        }
+      : {
+          formats: Object.entries(FORMATS).map(([id, value]) => ({
+            id,
+            inputMimeType:
+              value.direction === 'docx-to-pdf'
+                ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                : value.direction === 'jpeg-to-png'
+                  ? 'image/jpeg'
+                  : 'image/png',
+            outputMimeType: value.mime,
+            maxBytes: value.maxBytes,
+          })),
+          maxResultBytes: 50 * 1024 * 1024,
+        }
   })
 
-  app.get('/api/app/formats', async () => ({
-    formats: Object.entries(FORMATS).map(([id, value]) => ({
-      id,
-      inputMimeType:
-        value.direction === 'docx-to-pdf'
-          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-          : value.direction === 'jpeg-to-png'
-            ? 'image/jpeg'
-            : 'image/png',
-      outputMimeType: value.mime,
-      maxBytes: value.maxBytes,
-    })),
-    maxResultBytes: 50 * 1024 * 1024,
-  }))
-
-  app.post('/api/app/conversions', async (request, reply) => {
+  app.post(`${basePath}/conversions`, async (request, reply) => {
     if (mutationAllowed(request, reply)) return
     const actor = await requireSession(request, reply)
     if (!actor) return
@@ -140,6 +187,8 @@ export async function registerConversionRoutes(
         boss,
         userId: actor.user_id,
         sessionHash: actor.token_hash,
+        apiKeyId: actor.api_key_id,
+        source,
         claimToken,
         key,
         conversion: fields.conversion,
@@ -152,9 +201,11 @@ export async function registerConversionRoutes(
       inputKey = null
       const job = await jobFor(pool, actor.user_id, outcome.id)
       reply
-        .header('Location', `/api/app/conversions/${outcome.id}`)
+        .header('Location', `${basePath}/conversions/${outcome.id}`)
         .header('Retry-After', '2')
-      return reply.code(outcome.replay ? 200 : 202).send(publicJob(job))
+      return reply
+        .code(outcome.replay ? 200 : 202)
+        .send(publicJob(job, basePath))
     } catch (cause) {
       if (inputKey && (!acceptanceStarted || cause instanceof ConversionError))
         await storage.remove(inputKey).catch(() => {})
@@ -180,38 +231,42 @@ export async function registerConversionRoutes(
     }
   })
 
-  app.get('/api/app/conversions', async (request, reply) => {
-    const actor = await requireSession(request, reply)
-    if (!actor) return
-    const { rows } = await pool.query(
-      `SELECT id FROM conversion_jobs WHERE user_id=$1 AND status IN ('queued','running') ORDER BY created_at DESC LIMIT 2`,
-      [actor.user_id],
-    )
-    return {
-      jobs: await Promise.all(
-        rows.map(async ({ id }) =>
-          publicJob(await jobFor(pool, actor.user_id, id)),
+  if (!external)
+    app.get(`${basePath}/conversions`, async (request, reply) => {
+      const actor = await requireSession(request, reply)
+      if (!actor) return
+      const { rows } = await pool.query(
+        `SELECT id FROM conversion_jobs WHERE user_id=$1 AND status IN ('queued','running') ORDER BY created_at DESC LIMIT 2`,
+        [actor.user_id],
+      )
+      return {
+        jobs: await Promise.all(
+          rows.map(async ({ id }) =>
+            publicJob(await jobFor(pool, actor.user_id, id), basePath),
+          ),
         ),
-      ),
-    }
-  })
+      }
+    })
 
-  app.get('/api/app/conversions/:id', async (request, reply) => {
+  app.get(`${basePath}/conversions/:id`, async (request, reply) => {
     const actor = await requireSession(request, reply)
     if (!actor) return
     if (!UUID.test(request.params.id)) return error(reply, 404, 'JOB_NOT_FOUND')
     const job = await jobFor(pool, actor.user_id, request.params.id)
-    return job ? publicJob(job) : error(reply, 404, 'JOB_NOT_FOUND')
+    return job ? publicJob(job, basePath) : error(reply, 404, 'JOB_NOT_FOUND')
   })
 
-  app.post('/api/app/conversions/:id/cancel', async (request, reply) => {
+  app.post(`${basePath}/conversions/:id/cancel`, async (request, reply) => {
     if (mutationAllowed(request, reply)) return
     const actor = await requireSession(request, reply)
     if (!actor) return
     if (!UUID.test(request.params.id)) return error(reply, 404, 'JOB_NOT_FOUND')
     try {
       await cancelConversion(pool, actor.user_id, request.params.id)
-      return publicJob(await jobFor(pool, actor.user_id, request.params.id))
+      return publicJob(
+        await jobFor(pool, actor.user_id, request.params.id),
+        basePath,
+      )
     } catch (cause) {
       if (cause instanceof ConversionError)
         return error(reply, cause.status, cause.code)
@@ -219,7 +274,7 @@ export async function registerConversionRoutes(
     }
   })
 
-  app.get('/api/app/conversions/:id/file', async (request, reply) => {
+  app.get(`${basePath}/conversions/:id/file`, async (request, reply) => {
     const actor = await requireSession(request, reply)
     if (!actor) return
     if (!UUID.test(request.params.id)) return error(reply, 404, 'JOB_NOT_FOUND')

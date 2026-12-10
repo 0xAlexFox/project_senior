@@ -394,6 +394,9 @@ export async function maintenance(
     WHERE q.job_id=j.id AND j.status IN ('succeeded','failed','cancelled')`)
   await pool.query('DELETE FROM upload_claims WHERE expires_at <= now()')
   await pool.query('DELETE FROM idempotency_records WHERE expires_at <= now()')
+  await pool.query(
+    "DELETE FROM usage_counters WHERE category='http-minute' AND bucket_start<now()-interval '2 days'",
+  )
   const old = await pool.query(`SELECT j.id FROM conversion_jobs j
     LEFT JOIN stored_files f ON f.job_id=j.id
     WHERE j.status IN ('succeeded','failed','cancelled')

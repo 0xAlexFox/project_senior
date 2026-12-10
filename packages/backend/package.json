@@ -11,7 +11,10 @@
     "./telegram": "./src/telegram.js",
     "./access": "./src/access.js",
     "./auth-crypto": "./src/auth-crypto.js",
-    "./conversions": "./src/conversions.js"
+    "./conversions": "./src/conversions.js",
+    "./api-keys": "./src/api-keys.js",
+    "./library": "./src/library.js",
+    "./rate-limit": "./src/rate-limit.js"
   },
   "engines": {
     "node": ">=24.19.0 <25"
