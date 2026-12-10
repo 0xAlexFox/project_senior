@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - '**'
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint, build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+
+    services:
+      postgres:
+        image: postgres:18.7-bookworm@sha256:1757c628698dd1ca67ff7a5fc386bfd91040afc62a45484c346c788b0cbe5402
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: converter_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U ci -d converter_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    env:
+      RUNNER_IMAGE: localhost/converter-ci:local
+
+    steps:
+      - name: Check out the pushed commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Install npm and project dependencies
+        run: |
+          npm install --global npm@12.0.2 --ignore-scripts
+          npm ci --ignore-scripts
+          npm run setup:python
+
+      - name: Check documentation, dependencies, formatting and lint
+        run: npm run check
+
+      - name: Build web application
+        run: npm run build:web
+
+      - name: Run frontend unit, integration, component and demo-mode E2E tests
+        run: npm test
+
+      - name: Run E2E tests for the real API client with intercepted responses
+        env:
+          VITE_REAL_API: '1'
+        run: npm run test:e2e -- 'real-.*\.spec\.js$'
+
+      - name: Run backend unit tests
+        run: npm run test:backend:unit
+
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tools/skills/project-security-review/tests -v
+
+      - name: Build the rootless conversion runner
+        run: podman build --tag "$RUNNER_IMAGE" scripts/conversion-runner
+
+      - name: Migrate isolated databases and run backend integration tests
+        env:
+          PGPORT: ${{ job.services.postgres.ports['5432'] }}
+          PGPASSWORD: ci-only-password
+        run: |
+          database_url="postgresql://ci:${PGPASSWORD}@127.0.0.1:${PGPORT}"
+          for database in task03_probe_ci task04_probe_ci; do
+            createdb --host=127.0.0.1 --username=ci "$database"
+          done
+          for database in converter_ci task03_probe_ci task04_probe_ci; do
+            export DATABASE_URL="$database_url/$database"
+            npm run db:migrate
+            npm run db:migrate:queue
+          done
+
+          for test_file in tests/integration/{auth,backend,database}-*.mjs; do
+            case "$test_file" in
+              */backend-conversion-flow.test.mjs) database=task03_probe_ci ;;
+              */backend-task04-flow.test.mjs) database=task04_probe_ci ;;
+              *) database=converter_ci ;;
+            esac
+            DATABASE_URL="$database_url/$database" node --test "$test_file"
+          done
